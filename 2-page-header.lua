@@ -1,42 +1,91 @@
--- page header 3.0 ultimate freakazoid
+-- page header 3.1 ultimate freakazoid
 
 local _ = require("gettext")
 local T = require("ffi/util").template
-local UIManager = require("ui/uimanager")
-local DataStorage = require("datastorage")
-local LuaSettings = require("luasettings")
-local ReaderFooter = require("apps/reader/modules/readerfooter")
-local ReaderView = require("apps/reader/modules/readerview")
-local ReaderUI = require("apps/reader/readerui")
-local Font = require("ui/font")
-local BD = require("ui/bidi")
-local Size = require("ui/size")
-local Geom = require("ui/geometry")
+local ffiUtil = require("ffi/util")
+
+-- Core
+local logger = require("logger")
+local util = require("util")
+local userpatch = require("userpatch")
+
+-- Device / Screen
 local Device = require("device")
 local Screen = Device.screen
+local Geom = require("ui/geometry")
+local Size = require("ui/size")
 local Blitbuffer = require("ffi/blitbuffer")
-local TextWidget = require("ui/widget/textwidget")
-local SpinWidget = require("ui/widget/spinwidget")
-local DoubleSpinWidget = require("ui/widget/doublespinwidget")
-local InfoMessage = require("ui/widget/infomessage")
-local ConfirmBox = require("ui/widget/confirmbox")
-local MultiConfirmBox = require("ui/widget/multiconfirmbox")
-local util = require("util")
-local InputDialog = require("ui/widget/inputdialog")
-local Presets = require("ui/presets")
-local MultiInputDialog = require("ui/widget/multiinputdialog")
-local logger = require("logger")
-local FontChooser = require("ui/widget/fontchooser")
-local FontList = require("fontlist")
-local Event = require("ui/event")
-local cre = require("document/credocument"):engineInit()
+
+-- Storage
+local DataStorage = require("datastorage")
+local LuaSettings = require("luasettings")
 
 local database_file = DataStorage:getDataDir() .. "/page_header_settings.lua"
 local headerDB = LuaSettings:open(database_file)
 
-local BOOK_SETTINGS_KEY = "BOOK_SETTINGS"
+-- Reader
+local ReaderUI = require("apps/reader/readerui")
+local ReaderView = require("apps/reader/modules/readerview")
+local ReaderFooter = require("apps/reader/modules/readerfooter")
 
+-- Document
+local cre = require("document/credocument"):engineInit()
+
+-- UI
+local UIManager = require("ui/uimanager")
+local Event = require("ui/event")
+
+-- Fonts
+local Font = require("ui/font")
+local FontList = require("fontlist")
+local FontChooser = require("ui/widget/fontchooser")
+
+-- Presets
+local Presets = require("ui/presets")
+
+-- Containers
+local CenterContainer = require("ui/widget/container/centercontainer")
+local FrameContainer = require("ui/widget/container/framecontainer")
+local LeftContainer = require("ui/widget/container/leftcontainer")
+local RightContainer = require("ui/widget/container/rightcontainer")
+local MovableContainer = require("ui/widget/container/movablecontainer")
+local ScrollableContainer = require("ui/widget/container/scrollablecontainer")
+local WidgetContainer = require("ui/widget/container/widgetcontainer")
+local InputContainer = require("ui/widget/container/inputcontainer")
+
+-- Groups
+local HorizontalGroup = require("ui/widget/horizontalgroup")
+local VerticalGroup = require("ui/widget/verticalgroup")
+
+-- Spans
+local HorizontalSpan = require("ui/widget/horizontalspan")
+local VerticalSpan = require("ui/widget/verticalspan")
+
+-- Widgets
+local Button = require("ui/widget/button")
+local ButtonDialog = require("ui/widget/buttondialog")
+local ButtonTable = require("ui/widget/buttontable")
+local RadioButtonTable = require("ui/widget/radiobuttontable")
+local CheckButton = require("ui/widget/checkbutton")
+local ConfirmBox = require("ui/widget/confirmbox")
+local MultiConfirmBox = require("ui/widget/multiconfirmbox")
+local InfoMessage = require("ui/widget/infomessage")
+local InputDialog = require("ui/widget/inputdialog")
+local MultiInputDialog = require("ui/widget/multiinputdialog")
+local LineWidget = require("ui/widget/linewidget")
+local SpinWidget = require("ui/widget/spinwidget")
+local DoubleSpinWidget = require("ui/widget/doublespinwidget")
+local TextWidget = require("ui/widget/textwidget")
+local TitleBar = require("ui/widget/titlebar")
+local FocusManager = require("ui/widget/focusmanager")
+
+-- Gestures / Bidi
+local GestureRange = require("ui/gesturerange")
+local BD = require("ui/bidi")
+	
+local BOOK_SETTINGS_KEY = "BOOK_SETTINGS"
 local DEFAULT_HEADER_SOURCE = "title"
+local DEFAULT_CHAPTER_HEADER_SOURCE = "chapter"
 local DEFAULT_BOOK_TOC_DEPTH = ""
 local DEFAULT_CHAPTER_TOC_DEPTH = ""
 local DEFAULT_HEADER_FACE = "NotoSerif-Regular.ttf"
@@ -59,7 +108,7 @@ local DEFAULT_FLEURON_MIDDLE = ""
 local DEFAULT_FLEURON_PREVIEW_SIZE = 85
 local DEFAULT_CORNER_FONT_FACE = ""
 local DEFAULT_CORNER_SIZE = 75
-local DEFAULT_CORNER_PREVIEW_SIZE = 45
+local DEFAULT_CORNER_PREVIEW_SIZE = 65
 local DEFAULT_CORNER_MARGIN_X = 0
 local DEFAULT_CORNER_MARGIN_Y = 0
 local DEFAULT_CORNER_TL = ""
@@ -67,6 +116,7 @@ local DEFAULT_CORNER_TR = ""
 local DEFAULT_CORNER_BL = ""
 local DEFAULT_CORNER_BR = ""
 local CRE_HEADER_DEFAULT_SIZE = 20
+local CRE_PAGE_DEFAULT_SIZE = 20
 local DEFAULT_LETTER_SPACING = 0
 local DEFAULT_TOP_HEADER_MARGIN = 0
 local DEFAULT_BOTTOM_HEADER_MARGIN = 0
@@ -146,7 +196,56 @@ local function getBookMetaKey(ctx)
         (dp.author or dp.authors or ""))
     )
 end
-
+-- Default values
+local DEFAULTS = {
+	book_header_source	  = DEFAULT_HEADER_SOURCE,
+	chapter_header_source = DEFAULT_CHAPTER_HEADER_SOURCE,
+	book_toc_depth		  = DEFAULT_BOOK_TOC_DEPTH,
+	chapter_toc_depth	  = DEFAULT_CHAPTER_TOC_DEPTH,
+    font_size             = CRE_HEADER_DEFAULT_SIZE,
+	page_font_size		  = CRE_PAGE_DEFAULT_SIZE,
+	header_style		  = DEFAULT_HEADER_STYLE,
+    top_header_margin     = DEFAULT_TOP_HEADER_MARGIN,
+    bottom_header_margin  = DEFAULT_BOTTOM_HEADER_MARGIN,
+    letter_spacing        = DEFAULT_LETTER_SPACING,
+    font_face             = DEFAULT_HEADER_FACE,
+	page_number_font_face = DEFAULT_PAGE_NUMBER_FONT_FACE,
+    divider_font_face     = DEFAULT_DIVIDER_FONT_FACE,
+    divider_glyph         = DEFAULT_DIVIDER_GLYPH,
+	divider_size          = DEFAULT_DIVIDER_SIZE,
+	divider_margin        = DEFAULT_DIVIDER_MARGIN,
+	divider_padding       = DEFAULT_DIVIDER_PADDING,
+	divider_preview_size  = DEFAULT_DIVIDER_PREVIEW_SIZE,
+	fleuron_font_face     = DEFAULT_FLEURON_FONT_FACE,
+	fleuron_color 	 	  = DEFAULT_FLEURON_COLOR_KEY,
+	fleuron_size          = DEFAULT_FLEURON_SIZE,
+	fleuron_margin        = DEFAULT_FLEURON_MARGIN,
+	fleuron_height		  = DEFAULT_FLEURON_HEIGHT,
+	fleuron_left		  = DEFAULT_FLEURON_LEFT,
+	fleuron_right		  = DEFAULT_FLEURON_RIGHT,
+	fleuron_middle		  = DEFAULT_FLEURON_MIDDLE,
+	fleuron_preview_size  = DEFAULT_FLEURON_PREVIEW_SIZE,
+	corner_size			  = DEFAULT_CORNER_SIZE,
+	corner_preview_size   = DEFAULT_CORNER_PREVIEW_SIZE,
+	corner_margin_x 	  = DEFAULT_CORNER_MARGIN_X,
+	corner_margin_y		  = DEFAULT_CORNER_MARGIN_Y,
+	corner_tl			  = DEFAULT_CORNER_TL,
+	corner_tr			  = DEFAULT_CORNER_TR,
+	corner_bl			  = DEFAULT_CORNER_BL,
+	corner_br			  = DEFAULT_CORNER_BR,
+	offer_presets		  = true,
+    two_column_mode       = false,
+	hide_title            = false,
+    hide_page_number      = false,
+    page_bottom_center    = false,
+    alternate_page_align  = true,
+	align_title_side 	  = false,
+	align_title_page 	  = false,
+	hide_chapter_word	  = false,
+	titlepage_to_cover	  = false,
+	childchapter_page	  = false,
+	divider_flip		  = false,
+}
 --------------------------------------------------------------------------
 -- BOOK_SETTINGS helpers: read/save single mapping
 --------------------------------------------------------------------------
@@ -203,55 +302,6 @@ local function onFirstOpening(book_id, ctx)
         return
     end
 	
--- Default values
-local DEFAULTS = {
-	book_header_source	  = DEFAULT_HEADER_SOURCE,
-	book_toc_depth		  = DEFAULT_BOOK_TOC_DEPTH,
-	chapter_toc_depth	  = DEFAULT_TOC_DEPTH,
-    font_size             = CRE_HEADER_DEFAULT_SIZE,
-	header_style		  = DEFAULT_HEADER_STYLE,
-    top_header_margin     = DEFAULT_TOP_HEADER_MARGIN,
-    bottom_header_margin  = DEFAULT_BOTTOM_HEADER_MARGIN,
-    letter_spacing        = DEFAULT_LETTER_SPACING,
-    font_face             = DEFAULT_HEADER_FACE,
-	page_number_font_face = DEFAULT_PAGE_NUMBER_FONT_FACE,
-    divider_font_face     = DEFAULT_DIVIDER_FONT_FACE,
-    divider_glyph         = DEFAULT_DIVIDER_GLYPH,
-	divider_size          = DEFAULT_DIVIDER_SIZE,
-	divider_margin        = DEFAULT_DIVIDER_MARGIN,
-	divider_padding       = DEFAULT_DIVIDER_PADDING,
-	divider_preview_size  = DEFAULT_DIVIDER_PREVIEW_SIZE,
-	fleuron_font_face     = DEFAULT_FLEURON_FONT_FACE,
-	fleuron_color 	 	  = DEFAULT_FLEURON_COLOR_KEY,
-	fleuron_size          = DEFAULT_FLEURON_SIZE,
-	fleuron_margin        = DEFAULT_FLEURON_MARGIN,
-	fleuron_height		  = DEFAULT_FLEURON_HEIGHT,
-	fleuron_left		  = DEFAULT_FLEURON_LEFT,
-	fleuron_right		  = DEFAULT_FLEURON_RIGHT,
-	fleuron_middle		  = DEFAULT_FLEURON_MIDDLE,
-	fleuron_preview_size  = DEFAULT_FLEURON_PREVIEW_SIZE,
-	corner_size			  = DEFAULT_CORNER_SIZE,
-	corner_preview_size   = DEFAULT_CORNER_PREVIEW_SIZE,
-	corner_margin_x 	  = DEFAULT_CORNER_MARGIN_X,
-	corner_margin_y		  = DEFAULT_CORNER_MARGIN_Y,
-	corner_tl			  = DEFAULT_CORNER_TL,
-	corner_tr			  = DEFAULT_CORNER_TR,
-	corner_bl			  = DEFAILT_CORNER_BL,
-	corner_br			  = DEFAULT_CORNER_BR,
-	book_margins_to_preset = true,
-    two_column_mode       = false,
-	hide_title            = false,
-    hide_page_number      = false,
-    page_bottom_center    = false,
-    alternate_page_align  = true,
-	align_title_side 	  = false,
-	align_title_page 	  = false,
-	hide_chapter_word	  = false,
-	titlepage_to_cover	  = false,
-	childchapter_page	  = false,
-	divider_flip		  = false,
-}
-
 local candidate = {}
 for key, default_value in pairs(DEFAULTS) do
     local setting_name = "default_" .. key
@@ -355,45 +405,17 @@ local function utf8_spaced(text, spacing)
     return table.concat(chars, spacer)
 end
 
-local function getBookMargins(ctx)
-    return ctx
-       and ctx.ui
-       and ctx.ui.doc_settings
-       and ctx.ui.doc_settings.data
-       and ctx.ui.doc_settings.data
-end
-
-local function readDocMargins(ctx)
-    local dp = getBookMargins(ctx) or {}
-    local top   = dp.copt_t_page_margin
-    local bottom = dp.copt_b_page_margin
-    local h      = dp.copt_h_page_margins -- may be nil or a table {left, right}
-
-    local left, right
-    if type(h) == "table" then
-        left  = h[1]
-        right = h[2]
-    end
-
-    return {
-        top = tonumber(top),
-        bottom = tonumber(bottom),
-        left = tonumber(left),
-        right = tonumber(right),
-        raw_h = h,
-    }
-end
-
 local lowercase_exceptions = {
     ["a"] = true, ["an"] = true, ["the"] = true,
     ["and"] = true, ["but"] = true, ["or"] = true,
     ["for"] = true, ["nor"] = true, ["on"] = true,
     ["at"] = true, ["to"] = true, ["from"] = true,
     ["by"] = true, ["of"] = true, ["in"] = true,
+	["with"] = true,
 }
 
 local function titlecase(str)
-    str = string.gsub(str, "[\u{2066}\u{2067}\u{2068}\u{2069}]", "")
+    str = str:gsub("\xE2\x81[\xA6\xA7\xA8\xA9]", "")
     str = string.gsub(str, "\u{00A0}", " ")
 
     local buf = {}
@@ -549,6 +571,846 @@ local HEADER_STYLE_NAMES = {
 [3] = _("Title case"),
 }
 
+local current_book_id_ref = nil
+local current_book_settings_ref = nil
+   
+local popup_width_factor = 0.7
+
+local function showImmediateRadioPopup(args)  
+
+	    local radio_buttons = args.radio_buttons  
+    if not radio_buttons and args.options then  
+        radio_buttons = {}  
+        for _, opt in ipairs(args.options) do  
+            table.insert(radio_buttons, {{  
+                text     = opt.text,  
+                provider = opt.value,  
+                checked  = opt.value == args.value,  
+                face     = opt.face,  
+            }})  
+        end  
+    end  
+	args.radio_buttons = radio_buttons
+  
+    if not radio_buttons then  
+        --logger.warn("showImmediateRadioPopup: no radio_buttons or options provided")  
+        return  
+    end  
+	
+    local Popup = FocusManager:extend{  
+        width_factor = args.width_factor or popup_width_factor or 0.8,  
+        keep_shown_on_apply = args.keep_shown_on_apply,  
+    }  
+  
+    function Popup:init()
+		self.layout = {}
+        self.screen_width  = Screen:getWidth()  
+        self.screen_height = Screen:getHeight()  
+        if not self.width then  
+            self.width = args.width or math.floor(  
+                math.min(self.screen_width, self.screen_height) * self.width_factor  
+            )  
+        end  
+  
+        if Device:hasKeys() then  
+            self.key_events.Close = { { Device.input.group.Back } }  
+        end  
+        if Device:isTouchDevice() then  
+            self.ges_events.TapClose = {  
+                GestureRange:new{  
+                    ges   = "tap",  
+                    range = Geom:new{ w = self.screen_width, h = self.screen_height },  
+                },  
+            }  
+        end  
+  
+        local title_bar = TitleBar:new{  
+            width = self.width,  
+            title = args.title_text or "",  
+            align = "left",  
+            with_bottom_line = true,  
+            show_parent = self,  
+        }  
+		if not args.radio_buttons or #args.radio_buttons == 0 then  
+		args.radio_buttons = {{  
+			{  
+				text = _("No options available"),  
+				provider = nil,  
+				checked = true,  
+				enabled = false,  
+			}  
+		}}  
+end
+        local scroll_container_inner_width = self.width - ScrollableContainer:getScrollbarWidth()  
+        local radio_button_table = RadioButtonTable:new{  
+            radio_buttons = args.radio_buttons,  
+            width = scroll_container_inner_width - 2 * Size.padding.large,  
+            button_single_line = args.button_single_line == nil and true or args.button_single_line,
+			face = args.face or Font:getFace("cfont", 22),
+            no_sep = true,  
+            focused = true,  
+            parent = self,  
+            show_parent = self,  
+			button_select_callback = function(btn_entry)  
+				if args.callback then  
+					args.callback(btn_entry.provider)  
+				end  
+			if not args.keep_shown_on_apply then  
+				UIManager:close(self)  
+			else  
+				args.scroll_offset = self.cropping_widget:getScrolledOffset()  
+				UIManager:close(self)  
+				args.radio_buttons = args.rebuild_radio_buttons()  
+				showImmediateRadioPopup(args)  
+			end
+
+
+			end, 
+        }  
+		if args.row_spacing then  
+			local rows = {}  
+			for _, w in ipairs(radio_button_table.container) do  
+				table.insert(rows, w)  
+			end  
+			for i = #radio_button_table.container, 1, -1 do  
+				table.remove(radio_button_table.container, i)  
+			end  
+			for i, row_widget in ipairs(rows) do  
+				table.insert(radio_button_table.container, row_widget)  
+				if i < #rows then  
+					table.insert(radio_button_table.container, VerticalSpan:new{ width = args.row_spacing })  
+				end  
+			end  
+		end  
+        self:mergeLayoutInVertical(radio_button_table)  
+  
+        local buttons = {{  
+            {  
+                text = args.close_text or _("Close"),  
+                callback = function()  
+                    UIManager:close(self)  
+                end,  
+            },  
+        }}  
+        if args.ok_text then  
+            table.insert(buttons[1], {  
+                text = args.ok_text,  
+                is_enter_default = true,  
+                callback = function()  
+                    if args.callback then  
+                        args.callback(radio_button_table.checked_button.provider)  
+                    end   
+                end,  
+            })  
+        end  
+        local button_table = ButtonTable:new{  
+            width = self.width - 2 * Size.padding.default,  
+            buttons = buttons,  
+            zero_sep = true,  
+            show_parent = self,  
+        }  
+        self:mergeLayoutInVertical(button_table)  
+  
+        local radio_button_table_height = radio_button_table:getSize().h  
+        local max_radio_button_container_height = math.floor(  
+            self.screen_height * 0.8  
+            - title_bar:getHeight()  
+            - Size.span.vertical_large * 4  
+            - button_table:getSize().h  
+        )  
+        local radio_button_container_height  
+        if radio_button_table_height > max_radio_button_container_height then  
+            self.is_scrollable = true  
+            local radio_button_height = radio_button_table.checked_button:getSize().h  
+            local radio_buttons_per_page = math.floor(max_radio_button_container_height / radio_button_height)  
+            radio_button_container_height = radio_buttons_per_page * radio_button_height  
+        else  
+            radio_button_container_height = radio_button_table_height  
+        end  
+  
+        self.cropping_widget = ScrollableContainer:new{  
+            dimen = Geom:new{  
+                w = self.width,  
+                h = radio_button_container_height,  
+            },  
+            show_parent = self,  
+            CenterContainer:new{  
+                dimen = Geom:new{  
+                    w = scroll_container_inner_width,  
+                    h = radio_button_table_height,  
+                },  
+                radio_button_table,  
+            },  
+        }  
+		if args.scroll_offset then  
+			self.cropping_widget:setScrolledOffset(args.scroll_offset)  
+		end
+        local vgroup = VerticalGroup:new{  
+            align = "left",  
+            title_bar,  
+            VerticalSpan:new{ width = Size.span.vertical_large * 2 },  
+            self.cropping_widget,  
+            VerticalSpan:new{ width = Size.span.vertical_large * 2 },  
+            CenterContainer:new{  
+                dimen = Geom:new{ w = self.width, h = button_table:getSize().h },  
+                button_table,  
+            },  
+        }  
+  
+        self.widget_frame = FrameContainer:new{  
+            radius = Size.radius.window,  
+            bordersize = Size.border.window,  
+            padding = 0,  
+            margin = 0,  
+            background = Blitbuffer.COLOR_WHITE,  
+            vgroup,  
+        }  
+  
+        self.movable = MovableContainer:new{  
+            self.widget_frame,  
+        }  
+  
+        self[1] = WidgetContainer:new{  
+            align = "center",  
+            dimen = Geom:new{  
+                x = 0, y = 0,  
+                w = self.screen_width,  
+                h = self.screen_height,  
+            },  
+            self.movable,  
+        }  
+    end  
+  
+    function Popup:onShow()  
+        UIManager:setDirty("all", "ui")  
+        return true  
+    end  
+  
+    function Popup:onCloseWidget()  
+        UIManager:setDirty("all", "ui")  
+    end  
+  
+    function Popup:onTapClose(arg, ges_ev)  
+        if self.widget_frame and self.widget_frame.dimen  
+           and ges_ev.pos:notIntersectWith(self.widget_frame.dimen) then  
+            UIManager:close(self)  
+        end  
+        return true  
+    end  
+  
+    UIManager:show(Popup:new{})  
+end
+  
+local MultiSpinWidget = FocusManager:extend{  
+    title_text          = _("Styling settings"),  
+    fields              = nil,  
+    width_factor        = 0.8,
+	height_factor       = 0.8,
+    width               = nil,  
+    keep_shown_on_apply = false,  
+    callback            = nil,  
+    cancel_callback     = nil,  
+    close_callback      = nil,
+	close_text          = _("Close"),
+}  
+  
+function MultiSpinWidget:init()  
+    self.screen_width  = Screen:getWidth()  
+    self.screen_height = Screen:getHeight()
+if not self.width then  
+    self.width = math.floor(  
+        math.min(self.screen_width, self.screen_height) * self.width_factor  
+    ) + ScrollableContainer:getScrollbarWidth()  
+end 
+    if Device:hasKeys() then  
+        self.key_events.Close = { { Device.input.group.Back } }  
+    end  
+    if Device:isTouchDevice() then  
+        self.ges_events.TapClose = {  
+            GestureRange:new{  
+                ges   = "tap",  
+                range = Geom:new{ w = self.screen_width, h = self.screen_height },  
+            },  
+        }  
+    end  
+  
+    if type(self.fields) == "function" then  
+        self.fields_source = self.fields   -- use fields_source consistently  
+        self.fields = self.fields_source(self)  
+    end  
+  
+    self:update()  
+end
+
+function MultiSpinWidget:refresh()  
+    if type(self.fields_source) == "function" then  
+        self.fields = self.fields_source(self)  
+    end  
+    self:update()  
+end
+  
+function MultiSpinWidget:update()
+    if not self.fields then  
+        --logger.warn("MultiSpinWidget:update() called with nil fields")  
+        return  
+    end    
+    self.layout = {}  
+  
+    local face = Font:getFace("cfont", 20)  
+  
+    -- Reserve space for the scrollbar so rows don't overlap it  
+	local inset = Screen:scaleBySize(30)  
+	local scrollbar_width = ScrollableContainer:getScrollbarWidth() 
+	local inner_width     = self.width - scrollbar_width - inset 
+	local label_width     = math.floor(inner_width * 0.55)  
+	local controls_width  = inner_width - label_width
+    local row_height      = Screen:scaleBySize(40)  
+	local buttons_height  = (row_height - 15)
+  
+    -- Build title_bar and button_table before calculating the scrollable area height 
+    local title_bar = TitleBar:new{  
+        width                    = self.width,  
+        align                    = "center",  
+        with_bottom_line         = true,  
+        title                    = self.title_text,  
+        title_shrink_font_to_fit = false,  
+        show_parent              = self,  
+    }  
+	
+local buttons_row = {  
+    {  
+        text = self.close_text or _("Close"),  
+        callback = function()  
+            if self.cancel_callback then self.cancel_callback() end  
+            self:onClose()  
+        end,  
+    },  
+}  
+  
+local button_table = ButtonTable:new{  
+    width       = self.width - 2 * Size.padding.default,  
+    zero_sep    = true,  
+    show_parent = self,  
+    buttons     = { buttons_row },  
+}
+    self:mergeLayoutInVertical(button_table)  
+  
+    -- Build rows  
+    local rows = VerticalGroup:new{ align = "left" }  
+  
+    for _, field in ipairs(self.fields) do  
+        -- Clamp to min/max  
+		
+        if field.min and field.value < field.min then field.value = field.min end  
+        if field.max and field.value > field.max then field.value = field.max end  
+		
+		    local row  -- will be set by either branch below  
+	
+	if field.type == "separator" then  
+    table.insert(rows, VerticalSpan:new{ width = Size.span.vertical_default })  
+    table.insert(rows, LineWidget:new{  
+        background = Blitbuffer.COLOR_GRAY,  
+        dimen = Geom:new{  
+            w = self.width,  
+            h = Size.line.medium,  
+        },  
+    })  
+    table.insert(rows, VerticalSpan:new{ width = Size.span.vertical_default })  
+  
+-- Named section header
+	elseif field.type == "header" then  
+    local header_face = Font:getFace("smalltfont", 22)  
+    local title_widget = TextWidget:new{  
+        text  = field.label,  
+        face  = header_face,  
+        fgcolor = Blitbuffer.COLOR_GRAY_9,  
+    }  
+    local title_w = title_widget:getSize().w  
+    local line_w   = math.floor((self.width - title_w - Size.padding.large * 4) / 2)  
+    local line_container = CenterContainer:new{  
+        dimen = Geom:new{ w = line_w, h = title_widget:getSize().h },  
+        LineWidget:new{  
+            background = Blitbuffer.COLOR_LIGHT_GRAY,  
+            dimen = Geom:new{ w = line_w, h = Size.line.thick },  
+        },  
+    }  
+    table.insert(rows, VerticalSpan:new{ width = Size.span.vertical_default })  
+    table.insert(rows, HorizontalGroup:new{  
+        align = "center",  
+        HorizontalSpan:new{ width = Size.padding.large },  
+        line_container,  
+        HorizontalSpan:new{ width = Size.padding.large },  
+        title_widget,  
+        HorizontalSpan:new{ width = Size.padding.large },  
+        line_container,  
+        HorizontalSpan:new{ width = Size.padding.large },  
+    })  
+    table.insert(rows, VerticalSpan:new{ width = Size.span.vertical_default })  
+	
+	-- Action type
+	elseif field.type == "action" then  
+		if field.plain_row then  
+			-- Whole row is the clickable text itself, no separate button  
+			local plain_btn = Button:new{  
+				text          = field.label,  
+				bordersize    = 0,  
+				padding       = 0,  
+				align         = "left",  
+				width         = inner_width,  
+				height        = row_height,
+				text_font_bold = false,
+				show_parent   = self,  
+				callback      = function()  
+					if field.callback then field.callback() end  
+				end,  
+				hold_callback = field.hold_callback,  
+			}  
+			row = HorizontalGroup:new{ plain_btn }  
+		else  
+			local btn_text = field.button_text or field.label  
+			local action_btn = Button:new{  
+				text          = btn_text,  
+				width         = controls_width - 60,  
+				height        = row_height,  
+				radius        = Size.radius.window,  
+				show_parent   = self,  
+				callback      = field.tap_callback or field.callback,  
+				hold_callback = field.hold_callback,  
+			}  
+			local actual_h = action_btn:getSize().h  
+			row = HorizontalGroup:new{  
+				LeftContainer:new{  
+					dimen = Geom:new{ w = label_width, h = actual_h },  
+					TextWidget:new{  
+						text      = field.label or "",  
+						face      = face,  
+						max_width = label_width - Size.padding.default,  
+					},  
+				},  
+				RightContainer:new{  
+					dimen = Geom:new{ w = controls_width, h = actual_h },  
+					action_btn,  
+				},  
+			}  
+    end
+	-- Toggle type
+	elseif field.type == "toggle" then  
+	  
+	local is_enabled = true  
+	if field.enabled_func then  
+		is_enabled = field.enabled_func()  
+	elseif field.enabled ~= nil then  
+		is_enabled = field.enabled  
+	end  
+	  
+	local check_btn  
+	check_btn = CheckButton:new{  
+		text        = field.label,  
+		face        = face,  
+		checked     = field.value,  
+		enabled     = is_enabled,  
+		width       = self.width - 2 * Size.padding.large,  
+		parent      = self,  
+		show_parent = self,  
+		single_line = true,  
+		callback = function()  
+			field.value = check_btn.checked   -- already flipped by toggleCheck(), don't flip again  
+			if field.callback then field.callback(field.value, self) end  
+		end,  
+	}
+    row = check_btn  
+	
+    -- Select type
+  elseif field.type == "select" then  
+    local opts = field.options_func and field.options_func() or field.options or {}  
+  
+    local current_label  
+    if field.label_func then  
+        current_label = field.label_func(field.value)  
+    else  
+        current_label = tostring(field.value)  
+        for _, opt in ipairs(opts) do  
+            if opt.value == field.value then  
+                current_label = opt.text  
+                break  
+            end  
+        end  
+    end  
+  
+    local select_btn = Button:new{  
+        text        = current_label,  
+        width       = controls_width - 60,  
+        radius      = Size.radius.window,  
+        height      = buttons_height,  
+        show_parent = self,  
+        callback = function()  
+            local radio_buttons = {}  
+            for _, opt in ipairs(opts) do  
+                table.insert(radio_buttons, {{  
+                    text     = opt.text,  
+                    provider = opt.value,  
+                    checked  = (opt.value == field.value),  
+                }})  
+            end  
+  
+            showImmediateRadioPopup{  
+                title_text    = field.label,  
+                radio_buttons = radio_buttons,  
+                close_text    = ("Close"),  
+                keep_shown_on_apply = true, 
+				width_factor  = 0.7,          -- wider popup -> more room per row  
+				button_single_line = false,   -- allow wrapping instead of truncating
+				face = Font:getFace("cfont", 20),
+                callback      = function(selected_value)  
+                    field.value = selected_value  
+                    if field.callback then  
+                        field.callback(field.value, self)  
+                    end  
+                    self:update()  
+                end,  
+            }  
+        end,  
+    }  
+  
+    row = HorizontalGroup:new{  
+        align = "center",  
+        LeftContainer:new{  
+            dimen = Geom:new{ w = label_width, h = row_height },  
+            TextWidget:new{ text = field.label, face = face, max_width = label_width - Size.padding.default },  
+        },  
+        RightContainer:new{  
+            dimen = Geom:new{ w = controls_width, h = row_height },  
+            select_btn,  
+        },  
+    }
+	-- Radio buttons list type
+	elseif field.type == "radio" then  
+    local radio_buttons = {}  
+    for _, opt in ipairs(field.options or {}) do  
+        table.insert(radio_buttons, {{  
+            text     = opt.text,  
+            provider = opt.value,  
+            checked  = (opt.value == field.value),  
+            face     = face,  
+        }})  
+    end  
+  
+    local scroll_w = self.width - 2 * Size.padding.default  
+    local inner_w  = scroll_w - ScrollableContainer:getScrollbarWidth()  
+  
+    local radio_table = RadioButtonTable:new{  
+        radio_buttons = radio_buttons,  
+        width = inner_w,  
+        button_single_line = true,  
+        no_sep = true,  
+        show_parent = self,  
+        parent = self,  
+        button_select_callback = function(btn_entry)  
+            field.value = btn_entry.provider  
+            if field.callback then field.callback(field.value, self) end  
+            self:update()  
+        end,  
+    }  
+  
+    local radio_h    = radio_table:getSize().h  
+    local button_h   = radio_table.checked_button and radio_table.checked_button:getSize().h  
+                       or Screen:scaleBySize(28)  
+    local max_h      = math.floor(self.screen_height * 0.35)  
+    local per_page   = math.max(1, math.floor(max_h / button_h))  
+    local container_h = math.min(radio_h, per_page * button_h)  
+  
+    local scroll = ScrollableContainer:new{  
+        dimen = Geom:new{ w = scroll_w, h = container_h },  
+        show_parent = self,  
+        CenterContainer:new{  
+            dimen = Geom:new{ w = inner_w, h = radio_h },  
+            radio_table,  
+        },  
+    }  
+	    row = HorizontalGroup:new{  
+        LeftContainer:new{  
+            dimen = Geom:new{ w = label_width, h = container_h },  
+            TextWidget:new{ text = field.label, face = face },  
+        },  
+        RightContainer:new{  
+            dimen = Geom:new{ w = controls_width, h = container_h },  
+            scroll,  
+        },  
+    }
+	-- Group type
+	elseif field.type == "group" then  
+		local open_btn = Button:new{  
+			text        = field.button_text or "Customize ›",  
+			width       = controls_width - 60,  
+			height      = buttons_height,  
+			radius      = Size.radius.window,  
+			show_parent = self,  
+			callback = function()  
+				local sub = MultiSpinWidget:new{  
+					title_text   = field.label,  
+					fields       = {},   -- placeholder, filled in below  
+					width_factor = popup_width_factor,  
+				}  
+				sub.fields_source = field.fields  
+				sub.fields = type(field.fields) == "function" and field.fields(sub) or field.fields  
+				sub:update()  
+				UIManager:show(sub)  
+			end,  
+		}  
+			local actual_h = open_btn:getSize().h
+			row = HorizontalGroup:new{  
+				LeftContainer:new{  
+					dimen = Geom:new{ w = label_width, h = actual_h },  
+					TextWidget:new{ text = field.label, face = face },  
+				},  
+				RightContainer:new{  
+					dimen = Geom:new{ w = controls_width, h = actual_h },  
+					open_btn,  
+				},  
+			}
+
+	-- Font chooser type
+	elseif field.type == "font" then  
+ 	
+    local font_name = FontChooser.getFontNameText(field.value) or ("Unknown")  
+
+    local font_btn = Button:new{  
+        text = font_name,
+		radius      = Size.radius.window,
+        width = controls_width,  
+        height = buttons_height,  
+        show_parent = self,  
+		avoid_text_truncation  = false,
+        callback = function() 
+		  
+            -- Filter bold fonts  
+            local original_fontinfo = FontList.fontinfo  
+            local filtered = {}  
+            for file, info_table in pairs(original_fontinfo) do  
+                local faces = {}  
+                for _, fi in ipairs(info_table) do  
+                    if not fi.bold then faces[#faces+1] = fi end  
+                end  
+                if #faces > 0 then filtered[file] = faces end  
+            end  
+            FontList.fontinfo = filtered  
+  
+            local chooser = FontChooser:new{  
+                title             = field.label or _("Select font"),  
+                font_file         = field.value,  
+                default_font_file = field.default_value,  
+                keep_shown_on_apply = true,  
+                callback = function(selected_font)  
+                    field.value = selected_font  
+                    if field.callback then field.callback(field.value, self) end  
+                    self:update()  
+                end,  
+            }  
+  
+            FontList.fontinfo = original_fontinfo  -- restore before show  
+            UIManager:show(chooser)  
+        end,  
+    }  
+  
+    row = HorizontalGroup:new{  
+        LeftContainer:new{  
+            dimen = Geom:new{ w = label_width, h = row_height },  
+            TextWidget:new{ text = field.label, face = face },  
+        },  
+        RightContainer:new{  
+            dimen = Geom:new{ w = controls_width, h = row_height },  
+            font_btn,  
+        },  
+    }
+		else
+		-- Default spin type
+        local value_widget = TextWidget:new{  
+            text = tostring(field.value),  
+            face = face,  
+        }  
+  
+		local btn_width  = Screen:scaleBySize(40)  
+		local btn_height = Screen:scaleBySize(15)  
+		  
+		local minus_btn = Button:new{  
+			text         = "-",  
+			width        = btn_width,  
+			height       = btn_height,  
+			radius      = Size.radius.window,
+			bordersize   = 0,  
+			padding_v    = Size.padding.large,  
+			text_font_size = 42,  
+			show_parent  = self,  
+			callback = function()  
+				local new_val = field.value - field.step  
+				if field.min then new_val = math.max(new_val, field.min) end  
+				field.value = new_val  
+				if field.callback then field.callback(field.value, self) end  
+				self:update()  
+			end,  
+			hold_callback = function()  
+				local step = field.hold_step or field.step  
+				local new_val = field.value - step  
+				if field.min then new_val = math.max(new_val, field.min) end  
+				field.value = new_val  
+				if field.callback then field.callback(field.value, self) end  
+				self:update()  
+			end,  
+		}  
+		  
+		local plus_btn = Button:new{  
+			text         = "+",  
+			width        = btn_width,  
+			height       = btn_height,  
+			radius      = Size.radius.window,
+			bordersize   = 0,  
+			padding_v    = Size.padding.large,  
+			text_font_size = 42,  
+			show_parent  = self,  
+			callback = function()  
+			-- logger.warn("[preview_size] plus_btn tapped, field.value before =", field.value)  
+				local new_val = field.value + field.step  
+				if field.max then new_val = math.min(new_val, field.max) end  
+				field.value = new_val  
+				if field.callback then field.callback(field.value, self) end  
+				self:update()  
+			end,  
+			hold_callback = function()  
+				local step = field.hold_step or field.step  
+				local new_val = field.value + step  
+				if field.max then new_val = math.min(new_val, field.max) end  
+				field.value = new_val  
+				if field.callback then field.callback(field.value, self) end  
+				self:update()  
+			end,  
+		} 
+		  
+		local spinner_group = FrameContainer:new{  
+			bordersize  = Size.border.button,  
+			radius      = Size.radius.window,  
+			padding     = 0,  
+			margin      = 0,  
+			color       = Blitbuffer.COLOR_BLACK,  
+			show_parent = self,  
+			HorizontalGroup:new{  
+				align = "center",  
+				minus_btn,  
+				HorizontalSpan:new{ width = Size.padding.small },  
+				value_widget,  
+				HorizontalSpan:new{ width = Size.padding.small },  
+				plus_btn,  
+			},  
+		}  
+		  
+		row = HorizontalGroup:new{  
+			align = "center",  
+			LeftContainer:new{  
+				dimen = Geom:new{ w = label_width, h = row_height },  
+				TextWidget:new{  
+					text      = field.label,  
+					face      = face,  
+					max_width = label_width - Size.padding.default,  
+				},  
+			},  
+			RightContainer:new{  
+				dimen = Geom:new{ w = controls_width, h = row_height },  
+				spinner_group,  
+			},  
+		}
+	end
+		
+        table.insert(rows, row)  
+        table.insert(rows, VerticalSpan:new{ width = Size.span.vertical_default })  
+    end  
+  
+    -- Calculate the maximum height the rows area may occupy.    
+    local rows_height = rows:getSize().h  
+    local max_content_height = math.floor(  
+        self.screen_height * self.height_factor   
+        - title_bar:getHeight()  
+        - button_table:getSize().h  
+        - 4 * Size.span.vertical_large  
+    )  
+    local content_height = math.min(rows_height, max_content_height)  
+  
+    -- self.cropping_widget must be named exactly this for UIManager to  
+    -- intercept inner-widget repaints and limit them to the cropped area.  
+	self.cropping_widget = ScrollableContainer:new{  
+		dimen = Geom:new{  
+			w = self.width,  
+			h = content_height,  
+		},  
+		show_parent = self,  
+		CenterContainer:new{  
+			dimen = Geom:new{  
+				w = inset + inner_width,   -- == self.width - scrollbar_width  
+				h = rows_height,  
+			},  
+			HorizontalGroup:new{  
+				HorizontalSpan:new{ width = inset },  
+				rows,  
+			},  
+		}, 
+	}
+	
+    self.widget_frame = FrameContainer:new{  
+        radius     = Size.radius.window,  
+        bordersize = Size.border.window,  
+        padding    = 0,  
+        margin     = 0,  
+		padding_left  = Screen:scaleBySize(30),
+		--padding_right  = Screen:scaleBySize(30),
+        background = Blitbuffer.COLOR_WHITE,  
+        VerticalGroup:new{  
+            align = "left",  
+            --title_bar,  
+            VerticalSpan:new{ width = Size.span.vertical_large * 2 },  
+            self.cropping_widget,  
+            VerticalSpan:new{ width = Size.span.vertical_large * 2 },  
+            CenterContainer:new{  
+                dimen = Geom:new{  
+                    w = self.width,  
+                    h = button_table:getSize().h,  
+                },  
+                button_table,  
+            },  
+        },  
+    }  
+  
+    self.movable = MovableContainer:new{ self.widget_frame }  
+  
+    self[1] = WidgetContainer:new{  
+        align = "center",  
+        dimen = Geom:new{ x = 0, y = 0, w = self.screen_width, h = self.screen_height },  
+        self.movable,  
+    }  
+  
+    UIManager:setDirty("all", "ui")
+end  
+  
+function MultiSpinWidget:onCloseWidget()  
+    UIManager:setDirty("all", "ui")  
+end  
+  
+function MultiSpinWidget:onShow()  
+    UIManager:setDirty("all", "ui")  
+    return true  
+end  
+  
+function MultiSpinWidget:onTapClose(arg, ges_ev)  
+    if self.widget_frame and self.widget_frame.dimen  
+       and ges_ev.pos:notIntersectWith(self.widget_frame.dimen) then  
+       self:onClose()  
+    end  
+    return true  
+end
+  
+function MultiSpinWidget:onClose()  
+    UIManager:close(self)  
+    if self.close_callback then self.close_callback() end  
+    return true  
+end
+
 --------------------------------------------------------------------------
 -- Menu patching: ReaderFooter:addToMainMenu
 --------------------------------------------------------------------------
@@ -564,19 +1426,24 @@ local about_text = _([[
 			  
 Reading the way grandma intended.
 
-Page header is displayed in reflowable documents (epub etc). Default settings can be set via longpress on menu options, except for 'Font case' and 'Title candidates' options (per book only) and 'Save book margins to preset' (global default only). Presets can also be used to set a 'default' state.
+Page header is displayed in reflowable documents (epub etc). An alternative menu is available under Styling.
 
-The page header top and bottom margins are relative to the top and bottom book margins. Divider and fleurons margins are in turn relative to the page header.
+Default settings can be set via longpress, except for 'Font case' and 'Title candidates' options (per book only), 'Show preset list..' (global default only), and not through alternative menu. Presets can also be used to set a 'default' state.
 
-Settings are saved into a separate file, page_header_settings.lua which can be found in Koreader root folder. Each book generates a key based on the book's sidecar UUID.
+The page header top and bottom margins are relative to the top and bottom book margins. Bottom margins control the page number vis-a-vis 'Bottom center page' toggle. Divider and fleuron margins are relative to the page header margins.
+
+Settings are saved into a separate file, page_header_settings.lua, found in Koreader root folder.
 
 'Treat title pages as cover pages' is going to hide the page header on all chapter pages, displaying it on its subchapter pages of the highest level. 'Treat subchapters as normal pages' will hide the page header on the chapter page of the first level and display it for its subchapter pages.
 
 For decorative options to work select the font provided, or use your own and edit the glyph tables in lua for glyphs to display in the menu.
 
-Using a smallcaps font is highly recommended. A tutorial is available for making a SC font with FontForge. It's a semi-automated process that should take just a few minutes.
+It is possible to activate presets through gestures. For this, download 2-profile-update.lua at https://github.com/zenixlabs/koreader-frankenpatches-public, add a gesture through General - Apply gesture and toggle the 'Show preset list..' in my patch's preset settings.
+  
+Using a smallcaps font is highly recommended. A tutorial is available for making a SC font with FontForge.
 https://pastebin.com/Rm8PrbEk
 ]])
+
 local orig_ReaderFooter_addToMainMenu = ReaderFooter.addToMainMenu
 function ReaderFooter:addToMainMenu(menu_items)
     orig_ReaderFooter_addToMainMenu(self, menu_items)
@@ -597,83 +1464,216 @@ function ReaderFooter:addToMainMenu(menu_items)
 	
 	
 	local preset_keys = { 
-	"book_header_source", "book_toc_depth", "max_toc_depth", "header_style",
-	"font_face", "page_number_font_face", "font_size", "top_header_margin", "bottom_header_margin", "letter_spacing",
+	"book_header_source", "chapter_header_source", "book_toc_depth", "max_toc_depth", "header_style",
+	"font_face", "page_number_font_face", "font_size", "page_font_size", "top_header_margin", "bottom_header_margin", "letter_spacing",
     "divider_font_face", "divider_glyph", "divider_margin", "divider_size", "divider_padding", "divider_preview_size", "divider_flip",
 	"fleuron_font_face", "fleuron_size", "fleuron_margin", "fleuron_left", "fleuron_right", "fleuron_height", "fleuron_middle", "fleuron_preview_size", "fleuron_color", 
     "corner_font_face", "corner_font_size", "corner_preview_size", "corner_margin_x", "corner_margin_y", "corner_tl", "corner_tr", "corner_bl", "corner_br",
 	"two_column_mode", "hide_title", "hide_page_number", "page_bottom_center", "alternate_page_align",
 	"align_title_side", "align_title_page", "hide_chapter_word", "titlepage_to_cover", "childchapter_page",
-	"copt_t_page_margin", "copt_b_page_margin", "copt_h_page_margins",
     }
 
 	self.page_header_preset_obj = {
-    presets = headerDB:readSetting("page_header_presets", {}), -- saved presets
-    cycle_index = headerDB:readSetting("page_header_presets_cycle_index") or 0,
+    presets = headerDB:readSetting(
+        "page_header_presets",
+        {}
+    ),
+
+    cycle_index =
+        headerDB:readSetting(
+            "page_header_presets_cycle_index"
+        ) or 0,
+
     dispatcher_name = "load_page_header_preset",
 
     saveCycleIndex = function(this)
-        headerDB:saveSetting("page_header_presets_cycle_index", this.cycle_index)
+        headerDB:saveSetting(
+            "page_header_presets_cycle_index",
+            this.cycle_index
+        )
     end,
 
-	buildPreset = function()
-		local preset = {}
-		-- existing simple keys copied
-		for _, key in ipairs(preset_keys) do
-			-- skip margin keys here, we'll set them explicitly below
-			if key ~= "copt_t_page_margin" and key ~= "copt_b_page_margin" and key ~= "copt_h_page_margins" then
-				preset[key] = book_settings[key]
-			end
-		end
-		
-		if headerDB:readSetting("book_margins_to_preset") == true then
-			local docm = readDocMargins(self) -- pass 'self' or ctx appropriately
-			preset.copt_t_page_margin = docm.top  --or book_settings.top_header_margin
-			preset.copt_b_page_margin = docm.bottom --or book_settings.bottom_header_margin
+    buildPreset = function()
+        local preset = {}
 
-			if docm.raw_h and type(docm.raw_h) == "table" then
-				preset.copt_h_page_margins = { docm.raw_h[1], docm.raw_h[2] }
-			end
-		end
+        for _, key in ipairs(preset_keys) do
+            preset[key] = book_settings[key]
+        end
 
-		return preset
-	end,
+        return preset
+    end,
 
-	loadPreset = function(preset)
-		-- 1) Update book_settings
-		for _, key in ipairs(preset_keys) do
-			if preset[key] ~= nil then
-				book_settings[key] = preset[key]
-			end
-		end
-
-		if headerDB:readSetting("book_margins_to_preset") == true then
-			-- 2) Persist margins in Sidecar (metadata)
-			local Sidecar = self.ui.doc_settings
-			if Sidecar then
-				Sidecar:saveSetting("copt_t_page_margin", preset.copt_t_page_margin)
-				Sidecar:saveSetting("copt_b_page_margin", preset.copt_b_page_margin)
-				Sidecar:saveSetting("copt_h_page_margins", preset.copt_h_page_margins)
-				Sidecar:flush()
-			end
-
-			local doc = self.ui.document
-			if doc and doc.configurable then
-				doc.configurable.t_page_margin = preset.copt_t_page_margin
-				doc.configurable.b_page_margin = preset.copt_b_page_margin
-				doc.configurable.h_page_margins = preset.copt_h_page_margins
-			end
-
-			self.ui:handleEvent(Event:new("SetPageMargins", {
-				preset.copt_h_page_margins[1],
-				preset.copt_t_page_margin,
-				preset.copt_h_page_margins[2],
-				preset.copt_b_page_margin
-			}))
-		end
-
-	end
+    loadPreset = function(preset)
+        for _, key in ipairs(preset_keys) do
+            if preset[key] ~= nil then
+                book_settings[key] = preset[key]
+            end
+        end
+		UIManager:setDirty("all", "ui")
+    end,
 	}
+	
+	local function assign_glyph_to_slots(glyph, category_label, slot_rows, w)  
+    local other_buttons = {}  
+    for _, row in ipairs(slot_rows) do  
+        local btn_row = {}  
+        for _, slot in ipairs(row) do  
+            table.insert(btn_row, {  
+                text = slot.text,  
+                callback = function()  
+                    book_settings[slot.key] = glyph  
+                    setBookSettings(book_id, book_settings)  
+                    UIManager:setDirty("all", "ui")  
+                    if w then w:refresh() end  
+                end,  
+            })  
+        end  
+        table.insert(other_buttons, btn_row)  
+    end  
+  
+    UIManager:show(ConfirmBox:new{  
+        text = T(_("Assign glyph '%1' to which %2?"), glyph, category_label),  
+        icon = "notice-question",  
+        no_ok_button = true,  
+        other_buttons_first = true,  
+        other_buttons = other_buttons,  
+    })  
+end
+
+local function assign_corner_glyph(glyph, w)  
+    assign_glyph_to_slots(glyph, _("corner"), {  
+        { { key = "corner_tl", text = _("Top-left") },  { key = "corner_tr", text = _("Top-right") } },  
+        { { key = "corner_bl", text = _("Bottom-left") }, { key = "corner_br", text = _("Bottom-right") } },  
+    }, w)  
+end
+
+local function make_assign_glyph(category_label)  
+    return function(glyph, w)  
+        assign_glyph_to_slots(glyph, _("fleuron"), {  
+            {  
+                { key = "fleuron_left",   text = _("Left") },  
+                { key = "fleuron_middle", text = _("Middle") },  
+                { key = "fleuron_right",  text = _("Right") },  
+            },  
+        }, w)  
+    end  
+end
+
+local function build_glyph_group(category_label, glyphs, path, preview_size, on_select, is_checked, row_spacing)  
+    return {  
+        type        = "action",  
+        label       = category_label,  
+        button_text = _("Select ›"),  
+		tap_callback = function(widget)  
+			local function build_radio_buttons()  
+				local radio_buttons = {}  
+				for _, glyph in ipairs(glyphs) do  
+					table.insert(radio_buttons, {{  
+						text     = glyph,  
+						provider = glyph,  
+						checked  = is_checked and is_checked(glyph) or false,  
+						face     = Font:getFace(path, preview_size),  
+					}})  
+				end  
+				return radio_buttons  
+			end  
+  
+    showImmediateRadioPopup{  
+        radio_buttons        = build_radio_buttons(),  
+        rebuild_radio_buttons = build_radio_buttons,  
+        title_text           = category_label,  
+        keep_shown_on_apply  = true,  
+        row_spacing          = row_spacing,  
+        callback             = function(selected_glyph)  
+            on_select(selected_glyph, widget)  
+        end,  
+    }  
+end,
+    }  
+end
+
+local function build_corner_folders(widget)
+    local path = book_settings.corner_font_face  
+    local font_key = path and filenameFromPath(path)  
+	local corner_preview_size = book_settings.corner_preview_size or DEFAULTS.corner_preview_size  
+  
+    local glyphs = CORNER_GLYPH_TABLE[font_key] or DEFAULT_GLYPHS  
+  
+    local function is_checked(glyph)  
+        return book_settings.corner_tl == glyph  
+            or book_settings.corner_tr == glyph  
+            or book_settings.corner_bl == glyph  
+            or book_settings.corner_br == glyph  
+    end  
+  
+    local function on_select(glyph)  
+        assign_corner_glyph(glyph, widget)  
+    end  
+  
+    return {  
+        build_glyph_group(_("Corners"), glyphs, path, corner_preview_size, on_select, is_checked, Size.span.vertical_large * 8),  
+    }  
+end
+
+local function build_fleuron_folders(widget)  
+    local path = book_settings.fleuron_font_face  
+    local font_key = path and filenameFromPath(path)  
+	local fleuron_preview_size = book_settings.fleuron_preview_size or DEFAULTS.fleuron_preview_size  
+		
+    local divider_glyphs    = DIVIDER_GLYPH_TABLE[font_key]    or DEFAULT_GLYPHS  
+    local fleuron_glyphs    = FLEURON_GLYPH_TABLE[font_key]    or DEFAULT_GLYPHS  
+    local crown_glyphs      = CROWN_GLYPH_TABLE[font_key]      or DEFAULT_GLYPHS  
+    local tiles_glyphs      = TILES_GLYPH_TABLE[font_key]      or DEFAULT_GLYPHS  
+    local cornucopia_glyphs = CORNUCOPIA_GLYPH_TABLE[font_key] or DEFAULT_GLYPHS  
+	
+local function is_checked_fleuron_family(glyph)  
+    return book_settings.fleuron_left == glyph  
+        or book_settings.fleuron_middle == glyph  
+        or book_settings.fleuron_right == glyph  
+end
+	  
+	return {  
+		build_glyph_group(_("Dividers"),   divider_glyphs,    path, fleuron_preview_size, make_assign_glyph("divider", _("divider")),       is_checked_fleuron_family,    Size.span.vertical_large * 3),  
+		build_glyph_group(_("Fleurons"),   fleuron_glyphs,    path, fleuron_preview_size, make_assign_glyph("fleuron", _("fleuron")),       is_checked_fleuron_family,    Size.span.vertical_large * 3),  
+		build_glyph_group(_("Crowns"),     crown_glyphs,      path, fleuron_preview_size, make_assign_glyph("crown", _("crown")),           is_checked_fleuron_family,      Size.span.vertical_large * 3),  
+		build_glyph_group(_("Tiles"),      tiles_glyphs,      path, fleuron_preview_size, make_assign_glyph("tiles", _("tile")),            is_checked_fleuron_family,      Size.span.vertical_large * 3),  
+		build_glyph_group(_("Cornucopia"), cornucopia_glyphs, path, fleuron_preview_size, make_assign_glyph("cornucopia", _("cornucopia")), is_checked_fleuron_family, Size.span.vertical_large * 3),  
+	}
+end
+
+local function build_divider_folders(widget)  
+    local path = book_settings.divider_font_face  
+    local font_key = path and filenameFromPath(path)  
+	local divider_preview_size = book_settings.divider_preview_size or DEFAULTS.divider_preview_size  
+	
+    local divider_glyphs    = DIVIDER_GLYPH_TABLE[font_key]    or DEFAULT_GLYPHS  
+    local fleuron_glyphs    = FLEURON_GLYPH_TABLE[font_key]    or DEFAULT_GLYPHS  
+    local crown_glyphs      = CROWN_GLYPH_TABLE[font_key]      or DEFAULT_GLYPHS  
+    local tiles_glyphs      = TILES_GLYPH_TABLE[font_key]      or DEFAULT_GLYPHS  
+    local cornucopia_glyphs = CORNUCOPIA_GLYPH_TABLE[font_key] or DEFAULT_GLYPHS  
+  
+    local function assign_glyph(glyph, w)  
+        book_settings.divider_glyph = glyph  
+        setBookSettings(book_id, book_settings)  
+        UIManager:setDirty("all", "ui")  
+        if w then w:refresh() end  
+    end  
+  
+    local function is_checked(glyph)  
+        return (book_settings.divider_glyph or DEFAULTS.divider_glyph) == glyph  
+    end  
+  
+    return {  
+        build_glyph_group(_("Dividers"),   divider_glyphs,    path, divider_preview_size, assign_glyph, is_checked, Size.span.vertical_large * 3),  
+        build_glyph_group(_("Fleurons"),   fleuron_glyphs,    path, divider_preview_size, assign_glyph, is_checked, Size.span.vertical_large * 3),  
+        build_glyph_group(_("Crowns"),     crown_glyphs,      path, divider_preview_size, assign_glyph, is_checked, Size.span.vertical_large * 3),  
+        build_glyph_group(_("Tiles"),      tiles_glyphs,      path, divider_preview_size, assign_glyph, is_checked, Size.span.vertical_large * 3),  
+        build_glyph_group(_("Cornucopia"), cornucopia_glyphs, path, divider_preview_size, assign_glyph, is_checked, Size.span.vertical_large * 3),  
+    }  
+end
+
+
+
 	local function buildFleuronCategory(glyph_list, path)
 
 		local items = {}
@@ -710,7 +1710,7 @@ function ReaderFooter:addToMainMenu(menu_items)
 
 				font_func = function(size)
 					local current_size =
-						book_settings.fleuron_preview_size or DEFAULT_FLEURON_PREVIEW_SIZE
+						book_settings.fleuron_preview_size or DEFAULTS.fleuron_preview_size
 					return Font:getFace(path, current_size)
 				end,
 
@@ -757,7 +1757,7 @@ function ReaderFooter:addToMainMenu(menu_items)
 
 		return items
 	end
-	
+		local reader_footer_ref = self 
 		-- Main Menu
 		table.insert(statusBar.sub_item_table, {
 				text = _("Page header"),
@@ -770,9 +1770,18 @@ function ReaderFooter:addToMainMenu(menu_items)
 							self.page_header_preset_obj,
 							_("Create new preset from current settings")
 						)
-
+						    table.insert(items, 1, {  
+								text = _("Show preset list on profile exec."),  
+								checked_func = function()  
+									return headerDB:readSetting("offer_presets") 
+								end,  
+								callback = function()  
+								local value = not headerDB:readSetting("offer_presets")
+								headerDB:saveSetting("offer_presets", value)  
+								end,  
+							})  
 						-- Add checkbox right after "Create new preset..."
-						table.insert(items, 1, {
+						--[[table.insert(items, 1, {
 							text = _("Save book margins to preset"),
 							checked_func = function()
 								return headerDB:readSetting("book_margins_to_preset")
@@ -784,12 +1793,822 @@ function ReaderFooter:addToMainMenu(menu_items)
 							keep_menu_open = true,
 							--separator = true,
 						})
-
+						--]]
 						return items
 					end,
 					separator = true,
 				},
-			-- Display options (parent menu)
+	-- MultiSpinWidget
+			{
+    text = _("Styling..."),
+    callback = function()
+    UIManager:show(MultiSpinWidget:new{
+	close_text = _("Close"),
+	height_factor = 0.8,
+    fields = {
+	{ type = "header", label = _("Presets") },
+	{  
+    type   = "group",  
+    label  = _("Current preset"),
+	button_text = _("Manage ›"),
+    fields = function(widget)  
+        local preset_obj = reader_footer_ref.page_header_preset_obj  
+        local preset_items = {}  
+        table.insert(preset_items, {  
+            type     = "toggle",  
+            label    = _("Show preset list on profile exec."),  
+            value    = headerDB:readSetting("offer_presets") or DEFAULTS.offer_presets,  
+            callback = function(v)  
+                headerDB:saveSetting("offer_presets", v)  
+            end,  
+        })  
+		table.insert(preset_items, {  
+		type     = "action",  
+		label    = _("Revert last loaded preset"),
+		plain_row  = true,
+		enabled_func = function()  
+			return preset_obj._revert_preset ~= nil  
+		end,  
+		callback = function()  
+			if preset_obj._revert_preset then  
+				preset_obj.loadPreset(preset_obj._revert_preset)  
+				preset_obj._revert_preset = nil  
+				preset_obj._revert_preset_name = nil  
+				widget:refresh()  
+				UIManager:show(InfoMessage:new{  
+					text = _("Preset reverted."),  
+					timeout = 1,  
+				})  
+			else  
+				UIManager:show(InfoMessage:new{  
+					text = _("No preset loaded to revert."),  
+					timeout = 1,  
+				})  
+			end  
+		end,  
+	})
+        -- Create new preset  
+        table.insert(preset_items, {  
+            type     = "action",  
+            label    = _("Create new preset from current settings"),
+			plain_row  = true,
+            callback = function()  
+                Presets.editPresetName({}, preset_obj, function(entered_preset_name)  
+                    local preset_data = preset_obj.buildPreset()  
+                    preset_obj.presets[entered_preset_name] = preset_data  
+                    UIManager:show(InfoMessage:new{  
+                        text = T(_("Preset '%1' created"), entered_preset_name),  
+                        timeout = 2,  
+                    })  
+                    widget:refresh()  
+                end)  
+            end,  
+        })  
+ 
+        table.insert(preset_items, { type = "separator" })  
+  
+        -- Existing presets  
+        for preset_name in ffiUtil.orderedPairs(preset_obj.presets) do  
+            table.insert(preset_items, {  
+                type     = "action",  
+                label    = preset_name,
+				plain_row  = true,
+                callback = function()  
+                        preset_obj._revert_preset = preset_obj.buildPreset()  
+						preset_obj._revert_preset_name = preset_name  
+						preset_obj.loadPreset(preset_obj.presets[preset_name])    
+                    UIManager:show(InfoMessage:new{  
+                        text = T(_("Preset '%1' loaded"), preset_name),  
+                        timeout = 2,  
+                    })  
+                end,  
+                hold_callback = function()  
+                    UIManager:show(ConfirmBox:new{  
+                        text = T(_("What would you like to do with preset '%1'?"), preset_name),  
+                        icon = "notice-question",  
+                        ok_text = _("Update"),  
+                        ok_callback = function()  
+                            UIManager:show(ConfirmBox:new{  
+                                text = T(_("Overwrite preset '%1' with current settings?"), preset_name),  
+                                ok_callback = function()  
+                                    preset_obj.presets[preset_name] = preset_obj.buildPreset()  
+                                    UIManager:show(InfoMessage:new{  
+                                        text = T(_("Preset '%1' updated"), preset_name),  
+                                        timeout = 2,  
+                                    })  
+                                    widget:refresh()  
+                                end,  
+                            })  
+                        end,  
+                        other_buttons_first = true,  
+                        other_buttons = {  
+                            {  
+                                {  
+                                    text = _("Delete"),  
+                                    callback = function()  
+                                        UIManager:show(ConfirmBox:new{  
+                                            text = T(_("Delete preset '%1'?"), preset_name),  
+                                            ok_text = _("Delete"),  
+                                            ok_callback = function()  
+                                                preset_obj.presets[preset_name] = nil  
+                                                UIManager:show(InfoMessage:new{  
+                                                    text = T(_("Preset '%1' deleted"), preset_name),  
+                                                    timeout = 2,  
+                                                })  
+                                                widget:refresh()  
+                                            end,  
+                                        })  
+                                    end,  
+                                },  
+                                {  
+                                    text = _("Rename"),  
+                                    callback = function()  
+                                        Presets.editPresetName({  
+                                            title = _("Enter new preset name"),  
+                                            initial_value = preset_name,  
+                                            confirm_button_text = _("Rename"),  
+                                        }, preset_obj, function(new_name)  
+                                            preset_obj.presets[new_name] = preset_obj.presets[preset_name]  
+                                            preset_obj.presets[preset_name] = nil  
+                                            UIManager:show(InfoMessage:new{  
+                                                text = T(_("Preset '%1' renamed to '%2'"), preset_name, new_name),  
+                                                timeout = 2,  
+                                            })  
+                                            widget:refresh()  
+                                        end)  
+                                    end,  
+                                },  
+                            },  
+                        },  
+                    })  
+                end,  
+            })  
+        end  
+  
+        return preset_items  
+    end,  
+},
+	{ type = "header", label = _("Display") },
+		{  
+    type = "group",
+  
+    label = _("Appearance"),
+	button_text = _("Customize ›"),
+    fields = {  
+	{  
+    type = "select",  
+    label = _("Left title"),  
+    value = book_settings.book_header_source or DEFAULTS.book_header_source,  
+    label_func = function(v)  
+        if v == "title"  then return _("Book title")  
+        elseif v == "author" then return _("Book author")  
+        elseif v and v:sub(1, 4) == "toc:" then return _("TOC ") .. v:sub(5)  
+        else return tostring(v) end  
+    end,  
+    options_func = function()  
+        local opts = {}  
+        local page     = reader_footer_ref.ui.document:getCurrentPage()  
+        local ch_list  = reader_footer_ref.ui.toc  
+                         and reader_footer_ref.ui.toc:getFullTocTitleByPage(page) or {}  
+        local book_title  = ""  
+        local book_author = ""  
+        if reader_footer_ref.ui.doc_props then  
+            book_title  = reader_footer_ref.ui.doc_props.display_title or ""  
+            book_author = reader_footer_ref.ui.doc_props.authors or ""  
+            if book_author:find("\n") then  
+                book_author = util.splitToArray(book_author, "\n")[1]  
+            end  
+        end  
+        table.insert(opts, { text = T(_("Book title: %1"),  book_title),  value = "title"  })  
+        table.insert(opts, { text = T(_("Book author: %1"), book_author), value = "author" })  
+        for depth = 1, max_toc_depth do  
+            if ch_list[depth] and ch_list[depth] ~= "" then  
+                table.insert(opts, {  
+                    text  = _("TOC ") .. depth .. ": " .. ch_list[depth],  
+                    value = "toc:" .. depth,  
+                })  
+            end  
+        end  
+        return opts  
+    end,  
+    callback = function(v)  
+        book_settings.book_header_source = v  
+        setBookSettings(book_id, book_settings)  
+        UIManager:setDirty("all", "ui")  
+    end,  
+},  
+  
+-- Right title  
+{  
+    type = "select",  
+    label = _("Right title"),  
+    value = book_settings.chapter_header_source or DEFAULTS.chapter_header_source,  
+    label_func = function(v)  
+        if v == "chapter" then return _("Current chapter")  
+        elseif v == "title"   then return _("Book title")  
+        elseif v == "author"  then return _("Book author")  
+        elseif v and v:sub(1, 4) == "toc:" then return _("TOC ") .. v:sub(5)  
+        else return tostring(v) end  
+    end,  
+    options_func = function()  
+        local opts = {}  
+        local page    = reader_footer_ref.ui.document:getCurrentPage()  
+        local ch_list = reader_footer_ref.ui.toc  
+                        and reader_footer_ref.ui.toc:getFullTocTitleByPage(page) or {}  
+        local current_chapter = (reader_footer_ref.ui.toc and page)  
+                                and reader_footer_ref.ui.toc:getTocTitleByPage(page) or ""  
+        local book_title  = ""  
+        local book_author = ""  
+        if reader_footer_ref.ui.doc_props then  
+            book_title  = reader_footer_ref.ui.doc_props.display_title or ""  
+            book_author = reader_footer_ref.ui.doc_props.authors or ""  
+            if book_author:find("\n") then  
+                book_author = util.splitToArray(book_author, "\n")[1]  
+            end  
+        end  
+        table.insert(opts, { text = T(_("Current chapter: %1"), current_chapter), value = "chapter" })  
+        table.insert(opts, { text = T(_("Book title: %1"),       book_title),      value = "title"   })  
+        table.insert(opts, { text = T(_("Book author: %1"),      book_author),     value = "author"  })  
+        for depth = 1, max_toc_depth do  
+            if ch_list[depth] and ch_list[depth] ~= "" then  
+                table.insert(opts, {  
+                    text  = _("TOC ") .. depth .. ": " .. ch_list[depth],  
+                    value = "toc:" .. depth,  
+                })  
+            end  
+        end  
+        return opts  
+    end,  
+    callback = function(v)  
+        book_settings.chapter_header_source = v  
+        setBookSettings(book_id, book_settings)  
+        UIManager:setDirty("all", "ui")  
+    end,  
+},
+		{ type = "separator" },
+        {  
+            type = "toggle",  
+            label = _("Hide title"),  
+            value = book_settings.hide_title or DEFAULTS.hide_title,  
+            callback = function(v)  
+                book_settings.hide_title = v  
+                setBookSettings(book_id, book_settings)  
+                UIManager:setDirty("all", "ui")  
+            end,  
+        },  
+        {  
+            type = "toggle",  
+            label = _("Hide page number"),  
+            value = book_settings.hide_page_number or DEFAULTS.hide_page_number,  
+            callback = function(v)  
+                book_settings.hide_page_number = v  
+                setBookSettings(book_id, book_settings)  
+                UIManager:setDirty("all", "ui")  
+            end,  
+        },  
+		{  
+			type = "toggle",  
+			label = _("Bottom center page number"),  
+			value = book_settings.page_bottom_center or DEFAULTS.page_bottom_center,  
+			enabled_func = function()
+                return not (book_settings.align_title_side or false)
+                end,
+			callback = function(v, widget)  
+				book_settings.page_bottom_center = v  
+				setBookSettings(book_id, book_settings)  
+				UIManager:setDirty("all", "ui")  
+				if widget then widget:update() end  
+			end,  
+		},
+		{  
+            type = "toggle",  
+            label = _("Mirror title to the side"),  
+            value = book_settings.align_title_side or DEFAULTS.align_title_side,
+			enabled_func = function()  
+				return not (book_settings.page_bottom_center or false)
+				and not (book_settings.align_title_page or false)
+			end,  
+            callback = function(v, widget)  
+                book_settings.align_title_side = v  
+                setBookSettings(book_id, book_settings)  
+                UIManager:setDirty("all", "ui")
+				if widget then widget:update() end
+            end,  
+        },
+		{  
+            type = "toggle",  
+            label = _("Mirror title to page number"),  
+            value = book_settings.align_title_page or DEFAULTS.align_title_page,
+			enabled_func = function()  
+				return not (book_settings.align_title_side or false)
+			end,
+            callback = function(v, widget)  
+                book_settings.align_title_page = v  
+                setBookSettings(book_id, book_settings)  
+                UIManager:setDirty("all", "ui")
+				if widget then widget:update() end
+            end,  
+        },
+		{ type = "separator" },
+		{  
+            type = "toggle",  
+            label = _("Remove chapter prefix"),  
+            value = book_settings.hide_chapter_word or DEFAULTS.hide_chapter_word,  
+            callback = function(v)  
+                book_settings.hide_chapter_word = v  
+                setBookSettings(book_id, book_settings)  
+                UIManager:setDirty("all", "ui")  
+            end,  
+        },
+		{  
+            type = "toggle",  
+            label = _("Treat title pages as cover pages"),  
+            value = book_settings.titlepage_to_cover or DEFAULTS.titlepage_to_cover,  
+            callback = function(v)  
+                book_settings.titlepage_to_cover = v  
+                setBookSettings(book_id, book_settings)  
+                UIManager:setDirty("all", "ui")  
+            end,  
+        },
+		{  
+            type = "toggle",  
+            label = _("Treat subchapters as normal pages"),  
+            value = book_settings.childchapter_page or DEFAULTS.childchapter_page,  
+            callback = function(v)  
+                book_settings.childchapter_page = v  
+                setBookSettings(book_id, book_settings)  
+                UIManager:setDirty("all", "ui")  
+            end,  
+        },
+    },  
+    callback = nil,  -- optional widget-level apply callback for the sub-widget  
+},
+		{ type = "header", label = _("Typography") },
+        {
+            label = _("Title size"),
+            value = book_settings.font_size or DEFAULTS.font_size,
+            step       = 1,  
+			hold_step  = 5,  
+			min        = 0,  
+			max        = 100,  
+            callback = function(v)
+                book_settings.font_size = v
+                setBookSettings(book_id, book_settings)
+                UIManager:setDirty("all", "ui")
+            end,
+        },
+		{
+            label = _("Page number size"),
+            value = book_settings.page_font_size or DEFAULTS.page_font_size,
+            step       = 1,  
+			hold_step  = 5,  
+			min        = 0,  
+			max        = 100,  
+            callback = function(v)
+                book_settings.page_font_size = v
+                setBookSettings(book_id, book_settings)
+                UIManager:setDirty("all", "ui")
+            end,
+        },
+        {
+            label = _("Top margin"),
+            value = book_settings.top_header_margin or DEFAULTS.top_header_margin,
+            step       = 1,  
+			hold_step  = 10,  
+			min        = -5000,  
+			max        = 5000,
+            callback = function(v)
+                book_settings.top_header_margin = v
+                setBookSettings(book_id, book_settings)
+                UIManager:setDirty("all", "ui")
+            end,
+        },
+        {
+            label = _("Bottom margin"),
+            value = book_settings.bottom_header_margin or DEFAULTS.bottom_header_margin,
+            step       = 1,  
+			hold_step  = 10,  
+			min        = -5000,  
+			max        = 5000,
+            callback = function(v)
+                book_settings.bottom_header_margin = v
+                setBookSettings(book_id, book_settings)
+                UIManager:setDirty("all", "ui")
+            end,
+        },
+        {
+            label = _("Letter spacing"),
+            value = book_settings.letter_spacing or DEFAULTS.letter_spacing,
+            step       = 1,  
+			hold_step  = 3,  
+			min        = 0,  
+			max        = 100,
+            callback = function(v)
+                book_settings.letter_spacing = v
+                setBookSettings(book_id, book_settings)
+                UIManager:setDirty("all", "ui")
+            end,
+        },
+        {  
+            type     = "select",
+            label    = _("Font case"),  
+            value    = book_settings.header_style or DEFAULTS.header_style, 
+			step = 1,			
+            options  = {  
+                { text = _("Original"),  value = 0 },  
+                { text = _("Uppercase"), value = 1 },  
+                { text = _("Lowercase"), value = 2 },  
+                { text = _("Title Case"),value = 3 },  
+            },  
+            callback = function(v)  
+                book_settings.header_style = v  
+                setBookSettings(book_id, book_settings)  
+                UIManager:setDirty("all", "ui")  
+            end,  
+        },
+		{  
+			type          = "font",  
+			label         = _("Title font"),  
+			value         = book_settings.font_face,  
+			default_value = headerDB:readSetting("default_font_face") or DEFAULTS.font_face,  
+			callback = function(v)  
+				book_settings.font_face = v  
+				setBookSettings(book_id, book_settings)  
+				UIManager:setDirty("all", "ui")  
+			end,  
+		},
+		{  
+			type          = "font",  
+			label         = _("Page number font"),  
+			value         = book_settings.page_number_font_face,  
+			default_value = headerDB:readSetting("default_page_number_font_face") or DEFAULTS.page_number_font_face,  
+			callback = function(v)  
+				book_settings.page_number_font_face = v  
+				setBookSettings(book_id, book_settings)  
+				UIManager:setDirty("all", "ui")  
+			end,  
+		},
+		{ type = "header", label = _("Ornaments") },
+	{  
+    type        = "group",  
+    label       = _("Divider"),  
+    button_text = _("Customize ›"),  
+    fields = function(widget)  
+        local items = {}  
+  
+        -- Flip  
+        table.insert(items, {  
+            type     = "toggle",  
+            label    = _("Flip"),  
+            value    = book_settings.divider_flip == true,
+			enabled_func = function()
+                    return not (book_settings.align_title_side or false)
+					and not (book_settings.page_bottom_center and not book_settings.align_title_page)
+					and not (not book_settings.page_bottom_center and book_settings.align_title_page)
+
+            end,
+            callback = function(v)  
+                book_settings.divider_flip = v  
+                setBookSettings(book_id, book_settings)  
+                UIManager:setDirty("all", "ui")  
+            end,  
+        })  
+  
+        -- Divider font  
+        table.insert(items, {  
+            type          = "font",  
+            label         = _("Divider font"),  
+            value         = book_settings.divider_font_face,  
+            default_value = headerDB:readSetting("default_divider_font_face") or DEFAULTS.divider_font_face,  
+            callback = function(v)  
+                book_settings.divider_font_face = v  
+                setBookSettings(book_id, book_settings) 
+				        if widget then  
+            widget.fields = widget.fields_source and widget.fields_source(widget) or widget.fields  
+            widget:update()  
+        end  
+                UIManager:setDirty("all", "ui")  
+            end,  
+        })  
+  
+        -- Size  
+        table.insert(items, {  
+            label     = _("Size"),  
+            value     = book_settings.divider_size or DEFAULTS.divider_size,  
+            min       = 0,  
+            max       = 500,  
+            step      = 1,  
+            hold_step = 10,  
+            callback  = function(v)  
+                book_settings.divider_size = v  
+                setBookSettings(book_id, book_settings)  
+                UIManager:setDirty("all", "ui")  
+            end,  
+        })  
+  
+        -- Margin  
+        table.insert(items, {  
+            label     = _("Margin"),  
+            value     = book_settings.divider_margin or DEFAULTS.divider_margin,  
+            min       = -5000,  
+            max       = 5000,  
+            step      = 1,  
+            hold_step = 10,  
+            callback  = function(v)  
+                book_settings.divider_margin = v  
+                setBookSettings(book_id, book_settings)  
+                UIManager:setDirty("all", "ui")  
+            end,  
+        })  
+  
+        -- Padding  
+        table.insert(items, {  
+            label     = _("Padding"),  
+            value     = book_settings.divider_padding or DEFAULTS.divider_padding,  
+            min       = -500,  
+            max       = 500,  
+            step      = 1,  
+            hold_step = 10,  
+            callback  = function(v)  
+                book_settings.divider_padding = v  
+                setBookSettings(book_id, book_settings)  
+                UIManager:setDirty("all", "ui")  
+            end,  
+        })  
+  
+        -- Preview size  
+        table.insert(items, {  
+            label     = _("Glyph preview size"),  
+            value     = book_settings.divider_preview_size or DEFAULTS.divider_preview_size,  
+            min       = 0,  
+            max       = 500,  
+            step      = 1,  
+            hold_step = 10,  
+            callback  = function(v)  
+                book_settings.divider_preview_size = v  
+                setBookSettings(book_id, book_settings)  
+                UIManager:setDirty("all", "ui") 
+				if widget then  
+					widget.fields = widget.fields_source and widget.fields_source(widget) or widget.fields  
+					widget:update()  
+				end 
+            end,  
+        })  
+		  
+		table.insert(items, { type = "separator" })  
+  
+        -- Glyph categories  
+        for _, folder in ipairs(build_divider_folders(widget)) do  
+            table.insert(items, folder)  
+        end  
+  
+        return items  
+    end,  
+}, 
+	{  
+    type        = "group",  
+    label       = _("Fleurons"),  
+    button_text = _("Customize ›"),  
+    fields = function(widget)  
+        local items = {}    
+  
+        -- Divider font  
+        table.insert(items, {  
+            type          = "font",  
+            label         = _("Fleuron font"),  
+            value         = book_settings.fleuron_font_face,  
+            default_value = headerDB:readSetting("default_fleuron_font_face") or DEFAULTS.fleuron_font_face,  
+            callback = function(v)  
+                book_settings.fleuron_font_face = v  
+                setBookSettings(book_id, book_settings)  
+				if widget then  
+					widget.fields = widget.fields_source and widget.fields_source(widget) or widget.fields  
+					widget:update()  
+				end  
+                UIManager:setDirty("all", "ui")  
+            end,  
+        })  
+  
+        -- Size  
+        table.insert(items, {  
+            label     = _("Size"),  
+            value     = book_settings.fleuron_size or DEFAULTS.fleuron_size,  
+            min       = 0,  
+            max       = 500,  
+            step      = 1,  
+            hold_step = 10,  
+            callback  = function(v)  
+                book_settings.fleuron_size = v  
+                setBookSettings(book_id, book_settings)  
+                UIManager:setDirty("all", "ui")  
+            end,  
+        })  
+  
+        -- Margin  
+        table.insert(items, {  
+            label     = _("Margin"),  
+            value     = book_settings.fleuron_margin or DEFAULTS.fleuron_margin,  
+            min       = -5000,  
+            max       = 5000,  
+            step      = 1,  
+            hold_step = 10,  
+            callback  = function(v)  
+                book_settings.fleuron_margin = v  
+                setBookSettings(book_id, book_settings)  
+                UIManager:setDirty("all", "ui")  
+            end,  
+        })  
+  
+        -- Padding  
+        table.insert(items, {  
+            label     = _("Height"),  
+            value     = book_settings.fleuron_height or DEFAULTS.fleuron_height,  
+            min       = -500,  
+            max       = 500,  
+            step      = 1,  
+            hold_step = 10,  
+            callback  = function(v)  
+                book_settings.fleuron_height = v  
+                setBookSettings(book_id, book_settings)  
+                UIManager:setDirty("all", "ui")  
+            end,  
+        })  
+  
+        -- Preview size  
+        table.insert(items, {  
+            label     = _("Glyph preview size"),  
+            value     = book_settings.fleuron_preview_size or DEFAULTS.fleuron_preview_size,  
+            min       = 0,  
+            max       = 500,  
+            step      = 1,  
+            hold_step = 10,  
+            callback  = function(v)  
+                book_settings.fleuron_preview_size = v  
+                setBookSettings(book_id, book_settings)  
+                UIManager:setDirty("all", "ui") 
+				if widget then  
+					widget.fields = widget.fields_source and widget.fields_source(widget) or widget.fields  
+					widget:update()  
+				end 
+            end,  
+        })  
+		table.insert(items, {  
+			type     = "select",  
+			label    = _("Fleuron opacity"),  
+			value    = book_settings.fleuron_color or DEFAULTS.fleuron_color,  
+			options  = {  
+				{ text = _("10 %"), value = "10" },  
+				{ text = _("20 %"), value = "20" },  
+				{ text = _("30 %"), value = "30" },  
+				{ text = _("40 %"), value = "40" },  
+				{ text = _("50 %"), value = "50" },  
+				{ text = _("60 %"), value = "60" },  
+				{ text = _("70 %"), value = "70" },  
+				{ text = _("80 %"), value = "80" },  
+				{ text = _("90 %"), value = "90" },  
+				{ text = _("100 %"), value = "100" },  
+			},  
+			callback = function(v)  
+				book_settings.fleuron_color = v  
+				setBookSettings(book_id, book_settings)  
+				UIManager:setDirty("all", "ui")  
+			end,  
+		})
+		
+		table.insert(items, { type = "separator" })  
+  
+        -- Glyph categories  
+        for _, folder in ipairs(build_fleuron_folders(widget)) do  
+            table.insert(items, folder)  
+        end  
+  
+        return items  
+    end,  
+}, 
+{  
+    type        = "group",  
+    label       = _("Corners"),  
+    button_text = _("Customize ›"),  
+    fields = function(widget)  
+        local items = {}  
+		-- Corner font
+		table.insert(items, {  
+            type          = "font",  
+            label         = _("Corner font"),  
+            value         = book_settings.corner_font_face,  
+            default_value = headerDB:readSetting("default_corner_font_face") or DEFAULTS.corner_font_face,  
+            callback = function(v)  
+                book_settings.corner_font_face = v  
+                setBookSettings(book_id, book_settings)  
+                UIManager:setDirty("all", "ui")
+				if widget then  
+					widget.fields = widget.fields_source and widget.fields_source(widget) or widget.fields  
+					widget:update()  
+				end 
+            end,  
+        })
+        -- X 
+        table.insert(items, {  
+            label     = _("Horizontal"),  
+            value     = book_settings.corner_margin_x or DEFAULTS.corner_margin_x,  
+            min       = -500,  
+            max       = 500,  
+            step      = 1,  
+            hold_step = 10,  
+            callback  = function(v)  
+                book_settings.corner_margin_x = v  
+                setBookSettings(book_id, book_settings)  
+                UIManager:setDirty("all", "ui")  
+            end,  
+        })  
+		-- Y
+        table.insert(items, {  
+            label     = _("Vertical"),  
+            value     = book_settings.corner_margin_y or DEFAULTS.corner_margin_y,  
+            min       = -500,  
+            max       = 500,  
+            step      = 1,  
+            hold_step = 10,  
+            callback  = function(v)  
+                book_settings.corner_margin_y = v  
+                setBookSettings(book_id, book_settings)  
+                UIManager:setDirty("all", "ui")  
+            end,  
+        }) 
+  
+        -- Corner size  
+        table.insert(items, {  
+            label     = _("Corner size"),  
+            value     = book_settings.corner_size or DEFAULTS.corner_size,  
+            min       = 0,  
+            max       = 500,  
+            step      = 1,  
+            hold_step = 10,  
+            callback  = function(v)  
+                book_settings.corner_size = v  
+                setBookSettings(book_id, book_settings)  
+                UIManager:setDirty("all", "ui")  
+            end,  
+        })  
+  
+        -- Preview size  
+        table.insert(items, {  
+            label     = _("Glyph preview size"),  
+            value     = book_settings.corner_preview_size or DEFAULTS.corner_preview_size,  
+            min       = 0,  
+            max       = 500,  
+            step      = 1,  
+            hold_step = 10,  
+			callback = function(v, widget)  
+				book_settings.corner_preview_size = v  
+				setBookSettings(book_id, book_settings)  
+				UIManager:setDirty("all", "ui")  
+				if widget then  
+					widget.fields = widget.fields_source and widget.fields_source(widget) or widget.fields  
+					widget:update()  
+				end  
+			end,
+        })  
+  
+      
+        table.insert(items, { type = "separator" })  
+  
+        for _, folder in ipairs(build_corner_folders(widget)) do  
+            table.insert(items, folder)  
+        end  
+  
+        return items  
+    end,  
+},
+	{ type = "header", label = _("Page Header 3.1") },
+	{  
+		type = "action",  
+		label = _("About"),  
+		button_text = _("View"),
+		tap_callback = function(widget)  
+			local rotation = Screen:getRotationMode()  
+			local info_height, info_width  
+			if rotation == Screen.DEVICE_ROTATED_CLOCKWISE or rotation == Screen.DEVICE_ROTATED_COUNTERCLOCKWISE then  
+				info_height = Screen:scaleBySize(450)  
+				info_width  = Screen:scaleBySize(500)  
+			else  
+				info_height = Screen:scaleBySize(650)  
+				info_width  = Screen:scaleBySize(450)  
+			end  
+			UIManager:show(InfoMessage:new{  
+				height = info_height,  
+				width  = info_width,  
+				face   = Font:getFace("infont", 16),  
+				monospace_font = true,  
+				show_icon = false,  
+				text = about_text,  
+			})  
+		end,  
+	},
+    }
+})
+    end,
+},
 			{
 				text = _("Display options"),
 				keep_menu_open = true,
@@ -872,20 +2691,67 @@ function ReaderFooter:addToMainMenu(menu_items)
 						end 
 					end
 
-					table.insert(sub_items, { text = _("Right title:"), enabled_func = function() return false end, })
+					table.insert(sub_items, {
+						text = _("Right title:"), enabled_func = function() return false end,
+					})
+
+					
+					local page = self.ui.document:getCurrentPage()
+					local current_chapter = ""
+
+					if self.ui.toc and page then
+						current_chapter = self.ui.toc:getTocTitleByPage(page) or ""
+					end
+					table.insert(sub_items, {
+						text = _("Current chapter: ") .. current_chapter,
+						checked_func = function()
+							return (book_settings.chapter_header_source
+								or DEFAULTS.chapter_header_source) == "chapter"
+						end,
+						radio = true,
+						callback = function()
+							book_settings.chapter_header_source = "chapter"
+							setBookSettings(book_id, book_settings)
+							UIManager:setDirty("all", "ui")
+						end,
+					})
+					table.insert(sub_items, {
+						text = _("Book title: ") .. book_title,
+						checked_func = function()
+							return (book_settings.chapter_header_source) == "title"
+						end,
+						radio = true,
+						callback = function()
+							book_settings.chapter_header_source = "title"
+							setBookSettings(book_id, book_settings)
+							UIManager:setDirty("all", "ui")
+						end,
+					})
+
+					table.insert(sub_items, {
+						text = _("Book author: ") .. book_author,
+						checked_func = function()
+							return book_settings.chapter_header_source == "author"
+						end,
+						radio = true,
+						callback = function()
+							book_settings.chapter_header_source = "author"
+							setBookSettings(book_id, book_settings)
+							UIManager:setDirty("all", "ui")
+						end,
+					})
 
 					for depth = 1, max_toc_depth do
 						if ch_list[depth] and ch_list[depth] ~= "" then
+							local id = "toc:" .. depth
 							table.insert(sub_items, {
 								text = _("TOC ") .. depth .. ": " .. ch_list[depth],
 								radio = true,
 								checked_func = function()
-									local curr = book_settings.chapter_toc_depth or max_toc_depth
-									return curr == depth
+									return book_settings.chapter_header_source == id
 								end,
-
 								callback = function()
-									book_settings.chapter_toc_depth = depth
+									book_settings.chapter_header_source = id
 									setBookSettings(book_id, book_settings)
 									UIManager:setDirty("all", "ui")
 								end,
@@ -1433,7 +3299,7 @@ function ReaderFooter:addToMainMenu(menu_items)
 					table.insert(items, {
 					text_func = function()
 						
-						local g = book_settings.divider_glyph or DEFAULT_DIVIDER_GLYPH
+						local g = book_settings.divider_glyph or DEFAULTS.divider_glyph
 						return T(_("Divider glyph: %1"), g)
 					end,
 
@@ -1452,7 +3318,7 @@ function ReaderFooter:addToMainMenu(menu_items)
 						local tiles_glyphs = TILES_GLYPH_TABLE[font_key] or DEFAULT_GLYPHS
 						local div_preview_size = book_settings.divider_preview_size
 							or headerDB:readSetting("default_divider_preview_size")
-							or DEFAULT_DIVIDER_PREVIEW_SIZE
+							or DEFAULTS.divider_preview_size
 	
 					-- First item: manual entry
 					table.insert(items, {
@@ -1467,7 +3333,7 @@ function ReaderFooter:addToMainMenu(menu_items)
 							local dialog
 							dialog = InputDialog:new{
 								title = _("Enter divider glyph"),
-								input = book_settings.divider_glyph or DEFAULT_DIVIDER_GLYPH,
+								input = book_settings.divider_glyph or DEFAULTS.divider_preview_size,
 								input_hint = _("Single character"),
 								buttons = {
 									{
@@ -1498,16 +3364,16 @@ function ReaderFooter:addToMainMenu(menu_items)
 				-- Divider size and margin
 					table.insert(items, {
 					text_func = function()
-					local div_size = book_settings.divider_size or DEFAULT_DIVIDER_SIZE
-					local div_margin = book_settings.divider_margin or DEFAULT_DIVIDER_MARGIN
+					local div_size = book_settings.divider_size or DEFAULTS.divider_size
+					local div_margin = book_settings.divider_margin or DEFAULTS.divider_margin
 					return T(_("Divider size/margin: %1 / %2"), div_size, div_margin)
 					end,
 			--	help_text = _("test."),
 				callback = function(touchmenu_instance)
-					local current_div_size = book_settings.divider_size or DEFAULT_DIVIDER_SIZE
-					local current_div_margin = book_settings.divider_margin or DEFAULT_DIVIDER_MARGIN
-					local default_div_size = headerDB:readSetting("default_divider_size") or DEFAULT_DIVIDER_SIZE
-					local default_div_margin = headerDB:readSetting("default_divider_margin") or DEFAULT_DIVIDER_MARGIN
+					local current_div_size = book_settings.divider_size or DEFAULTS.divider_size
+					local current_div_margin = book_settings.divider_margin or DEFAULTS.divider_margin
+					local default_div_size = headerDB:readSetting("default_divider_size") or DEFAULTS.divider_size
+					local default_div_margin = headerDB:readSetting("default_divider_margin") or DEFAULTS.divider_margin
 						local margin_widget 
 						margin_widget = DoubleSpinWidget:new{
 							title_text = _("Size/Margin"),
@@ -1552,13 +3418,13 @@ function ReaderFooter:addToMainMenu(menu_items)
 				-- Divider padding
 				table.insert(items, {
 				text_func = function()
-					local div_padding = book_settings.divider_padding or DEFAULT_DIVIDER_PADDING
+					local div_padding = book_settings.divider_padding or DEFAULTS.divider_padding
 					return T(_("Divider padding: %1"), div_padding)
 				end,
 				keep_menu_open = false,
                 callback = function(touchmenu_instance)
-					local current_div_padding = book_settings.divider_padding or DEFAULT_DIVIDER_PADDING
-					local default_div_padding = headerDB:readSetting("default_divider_padding") or DEFAULT_DIVIDER_PADDING
+					local current_div_padding = book_settings.divider_padding or DEFAULTS.divider_padding
+					local default_div_padding = headerDB:readSetting("default_divider_padding") or DEFAULTS.divider_padding
                     local spin_widget 
 					spin_widget = SpinWidget:new{
                         title_text = _("Divider Padding"),
@@ -1593,14 +3459,14 @@ function ReaderFooter:addToMainMenu(menu_items)
 				table.insert(items, {
 				text_func = function()
 					
-					local div_preview_size = book_settings.divider_preview_size or DEFAULT_DIVIDER_PREVIEW_SIZE
+					local div_preview_size = book_settings.divider_preview_size or DEFAULTS.divider_preview_size
 					return T(_("Glyph preview size: %1"), div_preview_size)
 				end,
 				keep_menu_open = true,
                 callback = function(touchmenu_instance)
                     
-					local current_div_preview_size = book_settings.divider_preview_size or DEFAULT_DIVIDER_PREVIEW_SIZE
-					local default_div_preview_size = headerDB:readSetting("default_divider_preview_size") or DEFAULT_DIVIDER_PREVIEW_SIZE
+					local current_div_preview_size = book_settings.divider_preview_size or DEFAULT.divider_preview_size
+					local default_div_preview_size = headerDB:readSetting("default_divider_preview_size") or DEFAULT.divider_preview_size
                     local spin_widget 
 					spin_widget = SpinWidget:new{
                         title_text = _("Divider preview size"),
@@ -1687,7 +3553,7 @@ function ReaderFooter:addToMainMenu(menu_items)
 							end,
 							font_func = function(size)
 								local current_size = book_settings.divider_preview_size
-									or DEFAULT_DIVIDER_PREVIEW_SIZE
+									or DEFAULTS.divider_preview_size
 								return Font:getFace(path, current_size)
 							end,
 							callback = function()
@@ -1716,7 +3582,7 @@ function ReaderFooter:addToMainMenu(menu_items)
 							end,
 							font_func = function(size)
 								local current_size = book_settings.divider_preview_size
-									or DEFAULT_DIVIDER_PREVIEW_SIZE
+									or DEFAULTS.divider_preview_size
 								return Font:getFace(path, current_size)
 							end,
 							callback = function()
@@ -1745,7 +3611,7 @@ function ReaderFooter:addToMainMenu(menu_items)
 							end,
 							font_func = function(size)
 								local current_size = book_settings.divider_preview_size
-									or DEFAULT_DIVIDER_PREVIEW_SIZE
+									or DEFAULTS.divider_preview_size
 								return Font:getFace(path, current_size)
 							end,
 							callback = function()
@@ -1774,7 +3640,7 @@ function ReaderFooter:addToMainMenu(menu_items)
 							end,
 							font_func = function(size)
 								local current_size = book_settings.divider_preview_size
-									or DEFAULT_DIVIDER_PREVIEW_SIZE
+									or DEFAULTS.divider_preview_size
 								return Font:getFace(path, current_size)
 							end,
 							callback = function()
@@ -1803,7 +3669,7 @@ function ReaderFooter:addToMainMenu(menu_items)
 							end,
 							font_func = function(size)
 								local current_size = book_settings.divider_preview_size
-									or DEFAULT_DIVIDER_PREVIEW_SIZE
+									or DEFAULTS.divider_preview_size
 								return Font:getFace(path, current_size)
 							end,
 							callback = function()
@@ -2021,9 +3887,9 @@ function ReaderFooter:addToMainMenu(menu_items)
 					table.insert(items, {
 					text_func = function()
 						
-						local fle_left = book_settings.fleuron_left or DEFAULT_FLEURON_LEFT
-						local fle_right = book_settings.fleuron_right or DEFAULT_FLEURON_RIGHT
-						local fle_middle = book_settings.fleuron_middle or DEFAULT_FLEURON_MIDDLE
+						local fle_left = book_settings.fleuron_left or DEFAULTS.fleuron_left
+						local fle_right = book_settings.fleuron_right or DEFAULTS.fleuron_right
+						local fle_middle = book_settings.fleuron_middle or DEFAULTS.fleuron_middle
 						return T(_("Fleuron glyphs: %1 %2 %3"), fle_middle, fle_left, fle_right)
 					end,
 
@@ -2042,7 +3908,7 @@ function ReaderFooter:addToMainMenu(menu_items)
 						local tiles_glyphs = TILES_GLYPH_TABLE[font_key] or DEFAULT_GLYPHS
 						local fle_preview_size = book_settings.fleuron_preview_size
 							or headerDB:readSetting("default_fleuron_preview_size")
-							or DEFAULT_FLEURON_PREVIEW_SIZE
+							or DEFAULTS.fle_preview_size
 	
 					-- First item: manual entry
 					table.insert(items, {
@@ -2060,17 +3926,17 @@ function ReaderFooter:addToMainMenu(menu_items)
 									fields = {
 										{
 											description = _("Left fleuron glyph"),
-											text = book_settings.fleuron_left or DEFAULT_FLEURON_LEFT,
+											text = book_settings.fleuron_left or DEFAULTS.fleuron_left,
 											hint = _("Single character"),
 										},
 										{
 											description = _("Right fleuron glyph"),
-											text = book_settings.fleuron_right or DEFAULT_FLEURON_RIGHT,
+											text = book_settings.fleuron_right or DEFAULTS.fleuron_right,
 											hint = _("Single character"),
 										},
 										{
 											description = _("Middle fleuron glyph"),
-											text = book_settings.fleuron_middle or DEFAULT_FLEURON_MIDDLE,
+											text = book_settings.fleuron_middle or DEFAULTS.fleuron_middle,
 											hint = _("Single character"),
 										},
 									},
@@ -2117,18 +3983,18 @@ function ReaderFooter:addToMainMenu(menu_items)
 			table.insert(items, {
                text_func = function()
 				
-				local fle_size = book_settings.fleuron_size or DEFAULT_FLEURON_SIZE
-				local fle_margin = book_settings.fleuron_margin or DEFAULT_FLEURON_MARGIN
+				local fle_size = book_settings.fleuron_size or DEFAULTS.fleuron_size
+				local fle_margin = book_settings.fleuron_margin or DEFAULTS.fleuron_margin
 				return T(_("Fleuron size/padding: %1 / %2"), fle_size, fle_margin)
 			end,
 			keep_menu_open = false,
 		--	help_text = _("test."),
 			callback = function(touchmenu_instance)
 				
-				local current_fle_size = book_settings.fleuron_size or DEFAULT_FLEURON_SIZE
-				local current_fle_margin = book_settings.fleuron_margin or DEFAULT_FLEURON_MARGIN
-				local default_fle_size = headerDB:readSetting("default_fleuron_size") or DEFAULT_FLEURON_SIZE
-				local default_fle_margin = headerDB:readSetting("default_fleuron_margin") or DEFAULT_FLEURON_MARGIN
+				local current_fle_size = book_settings.fleuron_size or DEFAULTS.fleuron_size
+				local current_fle_margin = book_settings.fleuron_margin or DEFAULTS.fleuron_margin
+				local default_fle_size = headerDB:readSetting("default_fleuron_size") or DEFAULTS.fleuron_size
+				local default_fle_margin = headerDB:readSetting("default_fleuron_margin") or DEFAULTS.fleuron_margin
                     local margin_widget 
 					margin_widget = DoubleSpinWidget:new{
                         title_text = _("Size/Padding"),
@@ -2175,14 +4041,14 @@ function ReaderFooter:addToMainMenu(menu_items)
 				table.insert(items, {
 				text_func = function()
 					
-					local fle_height = book_settings.fleuron_height or DEFAULT_FLEURON_HEIGHT
+					local fle_height = book_settings.fleuron_height or DEFAULTS.fleuron_height
 					return T(_("Middle fleuron margin: %1"), fle_height)
 				end,
 				keep_menu_open = true,
                 callback = function(touchmenu_instance)
                     
-					local current_fle_height = book_settings.fleuron_height or DEFAULT_FLEURON_HEIGHT
-					local default_fle_height = headerDB:readSetting("default_fleuron_height") or DEFAULT_FLEURON_HEIGHT
+					local current_fle_height = book_settings.fleuron_height or DEFAULTS.fleuron_height
+					local default_fle_height = headerDB:readSetting("default_fleuron_height") or DEFAULTS.fleuron_height
                     local spin_widget 
 					spin_widget = SpinWidget:new{
                         title_text = _("Middle fleuron margin"),
@@ -2217,14 +4083,14 @@ function ReaderFooter:addToMainMenu(menu_items)
 				table.insert(items, {
 				text_func = function()
 					
-					local fle_preview_size = book_settings.fleuron_preview_size or DEFAULT_FLEURON_PREVIEW_SIZE
+					local fle_preview_size = book_settings.fleuron_preview_size or DEFAULTS.fleuron_preview_size
 					return T(_("Glyph preview size: %1"), fle_preview_size)
 				end,
 				keep_menu_open = true,
                 callback = function(touchmenu_instance)
                     
-					local current_fle_preview_size = book_settings.fleuron_preview_size or DEFAULT_FLEURON_PREVIEW_SIZE
-					local default_fle_preview_size = headerDB:readSetting("default_fleuron_preview_size") or DEFAULT_FLEURON_PREVIEW_SIZE
+					local current_fle_preview_size = book_settings.fleuron_preview_size or DEFAULTS.fleuron_preview_size
+					local default_fle_preview_size = headerDB:readSetting("default_fleuron_preview_size") or DEFAULTS.fleuron_preview_size
                     local spin_widget 
 					spin_widget = SpinWidget:new{
                         title_text = _("Fleuron preview size"),
@@ -2257,7 +4123,7 @@ function ReaderFooter:addToMainMenu(menu_items)
 				})
 				table.insert(items, {
 					text_func = function()
-						local key = book_settings.fleuron_color or DEFAULT_FLEURON_COLOR_KEY
+						local key = book_settings.fleuron_color or DEFAULTS.fleuron_color
 						for i, e in ipairs(DECOR_COLORS) do
 							if e.key == key then
 								return T(_("Opacity: %1"), e.label)
@@ -2273,7 +4139,7 @@ function ReaderFooter:addToMainMenu(menu_items)
 								radio = true,
 								keep_menu_open = true,
 								checked_func = function()
-									local current_key = book_settings.fleuron_color or DEFAULT_FLEURON_COLOR_KEY
+									local current_key = book_settings.fleuron_color or DEFAULTS.fleuron_color
 									return current_key == entry.key
 								end,
 								callback = function(touchmenu_instance)
@@ -2508,10 +4374,10 @@ function ReaderFooter:addToMainMenu(menu_items)
 					table.insert(items, {
 					text_func = function()
 						
-						local corner_topleft = book_settings.corner_tl or DEFAULT_CORNER_TL
-						local corner_topright = book_settings.corner_tr or DEFAULT_CORNER_TR
-						local corner_bottomleft = book_settings.corner_bl or DEFAULT_CORNER_BL
-						local corner_bottomright = book_settings.corner_br or DEFAULT_CORNER_BR
+						local corner_topleft = book_settings.corner_tl or DEFAULTS.corner_tl
+						local corner_topright = book_settings.corner_tr or DEFAULTS.corner_tr 
+						local corner_bottomleft = book_settings.corner_bl or DEFAULTS.corner_bl
+						local corner_bottomright = book_settings.corner_br or DEFAULTS.corner_br
 						return T(_("Corner glyphs: %1 %2 %3 %4"), corner_topleft, corner_topright, corner_bottomleft, corner_bottomright)
 					end,
 
@@ -2527,18 +4393,18 @@ function ReaderFooter:addToMainMenu(menu_items)
 			table.insert(items, {
                text_func = function()
 				
-				local corner_margin_x = book_settings.corner_margin_x or DEFAULT_CORNER_MARGIN_X
-				local corner_margin_y = book_settings.corner_margin_y or DEFAULT_CORNER_MARGIN_Y
+				local corner_margin_x = book_settings.corner_margin_x or DEFAULTS.corner_margin_x
+				local corner_margin_y = book_settings.corner_margin_y or DEFAULTS.corner_margin_y
 				return T(_("Corner margins: %1 / %2"), corner_margin_x, corner_margin_y)
 			end,
 			keep_menu_open = true,
 		--	help_text = _("test."),
 			callback = function(touchmenu_instance)
 				
-				local current_corner_margin_x = book_settings.corner_margin_x or DEFAULT_CORNER_MARGIN_X
-				local current_corner_margin_y = book_settings.corner_margin_y or DEFAULT_CORNER_MARGIN_Y
-				local default_corner_margin_x = headerDB:readSetting("default_corner_margin_x") or DEFAULT_CORNER_MARGIN_X
-				local default_corner_margin_y = headerDB:readSetting("default_corner_margin_y") or DEFAULT_CORNER_MARGIN_Y
+				local current_corner_margin_x = book_settings.corner_margin_x or DEFAULTS.corner_margin_x
+				local current_corner_margin_y = book_settings.corner_margin_y or DEFAULTS.corner_margin_y
+				local default_corner_margin_x = headerDB:readSetting("default_corner_margin_x") or DEFAULTS.corner_margin_x
+				local default_corner_margin_y = headerDB:readSetting("default_corner_margin_y") or DEFAULTS.corner_margin_y
                     local margin_widget 
 					margin_widget = DoubleSpinWidget:new{
                         title_text = _("Margins"),
@@ -2585,14 +4451,14 @@ function ReaderFooter:addToMainMenu(menu_items)
 				table.insert(items, {
 				text_func = function()
 					
-					local corner_size = book_settings.corner_size or DEFAULT_CORNER_SIZE
+					local corner_size = book_settings.corner_size or DEFAULTS.corner_size
 					return T(_("Corner size: %1"), corner_size)
 				end,
 				keep_menu_open = true,
                 callback = function(touchmenu_instance)
                     
-					local current_corner_size = book_settings.corner_size or DEFAULT_CORNER_SIZE
-					local default_corner_size = headerDB:readSetting("default_corner_size") or DEFAULT_CORNER_SIZE
+					local current_corner_size = book_settings.corner_size or DEFAULTS.corner_size
+					local default_corner_size = headerDB:readSetting("default_corner_size") or DEFAULTS.corner_size
                     local spin_widget 
 					spin_widget = SpinWidget:new{
                         title_text = _("Corner size"),
@@ -2627,14 +4493,14 @@ function ReaderFooter:addToMainMenu(menu_items)
 				table.insert(items, {
 				text_func = function()
 					
-					local corner_preview_size = book_settings.corner_preview_size or DEFAULT_CORNER_PREVIEW_SIZE
+					local corner_preview_size = book_settings.corner_preview_size or DEFAULTS.corner_preview_size
 					return T(_("Glyph preview size: %1"), corner_preview_size)
 				end,
 				keep_menu_open = true,
                 callback = function(touchmenu_instance)
                     
-					local current_corner_preview_size = book_settings.corner_preview_size or DEFAULT_CORNER_PREVIEW_SIZE
-					local default_corner_preview_size = headerDB:readSetting("default_corner_preview_size") or DEFAULT_CORNER_PREVIEW_SIZE
+					local current_corner_preview_size = book_settings.corner_preview_size or DEFAULTS.corner_preview_size
+					local default_corner_preview_size = headerDB:readSetting("default_corner_preview_size") or DEFAULTS.corner_preview_size
                     local spin_widget 
 					spin_widget = SpinWidget:new{
                         title_text = _("Corner preview size"),
@@ -2719,7 +4585,7 @@ function ReaderFooter:addToMainMenu(menu_items)
 						keep_menu_open = true,
 						font_func = function(size)
 							local current_size =
-								book_settings.corner_preview_size or DEFAULT_CORNER_PREVIEW_SIZE
+								book_settings.corner_preview_size or DEFAULTS.corner_preview_size
 							return Font:getFace(path, current_size)
 						end,
 						
@@ -2841,45 +4707,59 @@ function ReaderFooter:addToMainMenu(menu_items)
 					separator = true,
 				},
 				
-            -- Font size
+          -- Font size
             {
                 text_func = function()
-				local size = (book_settings.font_size and book_settings.font_size > 0) and book_settings.font_size or CRE_HEADER_DEFAULT_SIZE
-				return T(_("Font size: %1"), size)
+				local h_size = (book_settings.font_size and book_settings.font_size > 0) and book_settings.font_size or DEFAULTS.font_size
+				local p_size = (book_settings.page_font_size and book_settings.page_font_size > 0) and book_settings.page_font_size or DEFAULTS.page_font_size
+				return T(_("Font size: %1 / %2"), h_size, p_size)
 			end,
 			callback = function(touchmenu_instance)
 				
 					local current_font_size = (book_settings.font_size and book_settings.font_size > 0 and book_settings.font_size)
                           or headerDB:readSetting("default_font_size")
-                          or CRE_HEADER_DEFAULT_SIZE
-					local default_size = headerDB:readSetting("default_font_size") or CRE_HEADER_DEFAULT_SIZE
+					local current_page_font_size = (book_settings.page_font_size and book_settings.page_font_size > 0 and book_settings.page_font_size)
+                          or headerDB:readSetting("default_page_font_size")
+					local default_size = headerDB:readSetting("default_font_size") or DEFAULTS.font_size
+					local default_page_size = headerDB:readSetting("default_page_font_size") or DEFAULTS.page_font_size
                     local spin_widget 
-					spin_widget = SpinWidget:new{
-                        title_text = _("Font Size"),
-                        value = current_font_size,
-						default_value = default_size,
-                        value_min = 1,
-                        value_max = 96,
-                        value_step = 1,
+					spin_widget = DoubleSpinWidget:new{
+						title_text = _("Font size"),
+                        left_text = _("Title size"),
+                        left_value = current_font_size,
+                        left_min = 0,
+                        left_max = 96,
+                        left_step = 1,
+						left_hold_step = 5,
+						right_value = current_page_font_size,
+						right_min = 0,
+						right_max = 96,
+						right_step = 1,
+						right_hold_step = 5,
+						right_text = _("Page size"),
+						left_default = default_size,
+						right_default = default_page_size,
+						default_text = T(_("Default values: %1 / %2"), default_size, default_page_size),
+						width_factor = 0.6,
 						--precision = "%.1f",
 						--args = { -0.5, 0.5 },
-						value_hold_step = 5,
 						--unit = "pt",
                         keep_shown_on_apply = true,
-                        callback = function(fontsize)
-                            if fontsize.value then
-                                book_settings.font_size = fontsize.value
+                        callback = function(fontsize, pagefontsize)
+                                book_settings.font_size = fontsize
+								book_settings.page_font_size = pagefontsize
                                 setBookSettings(book_id, book_settings)
 								touchmenu_instance:updateItems()
 								UIManager:setDirty("all", "ui")
-                            end
                         end,
 						extra_text = _("Set as default"),
-						extra_callback = function(fontsize)
-							headerDB:saveSetting("default_font_size", fontsize.value)
-							
+						extra_callback = function(fontsize, pagefontsize)
+							headerDB:saveSetting("default_font_size", fontsize)
+							headerDB:saveSetting("default_page_font_size", pagefontsize)
                             touchmenu_instance:updateItems()
-							spin_widget.default_value  = fontsize.value
+							spin_widget.left_default  = fontsize
+							spin_widget.right_default  = pagefontsize
+							spin_widget.default_text  = T(_("Default values: %1 / %2"), fontsize, pagefontsize)
 							spin_widget:update()
 						end,
                     }
@@ -2890,17 +4770,17 @@ function ReaderFooter:addToMainMenu(menu_items)
             {
                 text_func = function()
 				
-				local top_m = book_settings.top_header_margin or DEFAULT_TOP_HEADER_MARGIN
-				local bottom_m = book_settings.bottom_header_margin or DEFAULT_BOTTOM_HEADER_MARGIN
+				local top_m = book_settings.top_header_margin or DEFAULTS.top_header_margin
+				local bottom_m = book_settings.bottom_header_margin or DEFAULTS.bottom_header_margin
 				return T(_("Margins: %1 / %2"), top_m, bottom_m)
 			end,
 		--	help_text = _("test."),
 			callback = function(touchmenu_instance)
 				
-				local current_top = book_settings.top_header_margin or DEFAULT_TOP_HEADER_MARGIN
-				local current_bottom = book_settings.bottom_header_margin or DEFAULT_BOTTOM_HEADER_MARGIN
-				local default_top = headerDB:readSetting("default_top_header_margin") or DEFAULT_TOP_HEADER_MARGIN
-				local default_bottom = headerDB:readSetting("default_bottom_header_margin") or DEFAULT_BOTTOM_HEADER_MARGIN
+				local current_top = book_settings.top_header_margin or DEFAULTS.top_header_margin
+				local current_bottom = book_settings.bottom_header_margin or DEFAULTS.bottom_header_margin
+				local default_top = headerDB:readSetting("default_top_header_margin") or DEFAULTS.top_header_margin
+				local default_bottom = headerDB:readSetting("default_bottom_header_margin") or DEFAULTS.bottom_header_margin
                     local margin_widget 
 					margin_widget = DoubleSpinWidget:new{
                         title_text = _("Top/Bottom Margin"),
@@ -2948,13 +4828,13 @@ function ReaderFooter:addToMainMenu(menu_items)
 			-- Letter spacing for header title
             {
                 text_func = function()
-                    local spacing = book_settings.letter_spacing or DEFAULT_LETTER_SPACING
+                    local spacing = book_settings.letter_spacing or DEFAULTS.letter_spacing
                     return T(_("Letter spacing: %1"), spacing)
                 end,
                 callback = function(touchmenu_instance)
                     
-					local current_spacing = book_settings.letter_spacing or DEFAULT_LETTER_SPACING
-					local default_spacing = headerDB:readSetting("default_letter_spacing") or DEFAULT_LETTER_SPACING
+					local current_spacing = book_settings.letter_spacing or DEFAULTS.letter_spacing
+					local default_spacing = headerDB:readSetting("default_letter_spacing") or DEFAULTS.letter_spacing
                     local spin_widget 
 					spin_widget = SpinWidget:new{
                         title_text = _("Letter Spacing"),
@@ -3311,6 +5191,66 @@ function ReaderFooter:addToMainMenu(menu_items)
     })
 end
 
+local function buildPageHeaderPresetsList()  
+
+    local presets = headerDB:readSetting("page_header_presets") or {}  
+    if not next(presets) then return end  
+  
+    local menu  
+    local menu_items = {  
+        {{  
+            text = _("Select page header preset to apply:"),  
+            enabled_func = function() return false end,  
+            callback = function() end,  
+        }},  
+    }  
+  
+    for k, v in pairs(presets) do  
+        local preset_name = k  
+        local preset_data = v  
+        table.insert(menu_items, {{  
+            text = preset_name,  
+			callback = function()
+				UIManager:close(menu)
+
+				if current_book_settings_ref and current_book_id_ref then
+					for k, v in pairs(preset_data) do
+						current_book_settings_ref[k] = v
+					end
+
+					setBookSettings(current_book_id_ref, current_book_settings_ref)
+				end
+				UIManager:show(InfoMessage:new{
+					text = T(_("Preset '%1' loaded successfully."), preset_name),
+					timeout = 2,
+				})
+				UIManager:setDirty("all", "ui")
+			end,  
+        }})  
+    end  
+  
+    menu = ButtonDialog:new{  
+        modal = true,  
+        width = math.floor(Screen:getWidth() / 2),  
+        buttons = menu_items,  
+    }  
+    if #menu_items >= 2 then  
+        return menu  
+    end  
+end 
+  
+local function showPageHeaderPresetSelector(plugin)  
+    local Profiles = plugin  
+    function Profiles:onBatchedUpdateDone()  
+        if not self.document then return end  
+        if headerDB:readSetting("offer_presets") ~= true then return end  
+        local presets_list = buildPageHeaderPresetsList()  
+        if not presets_list then return end  
+        UIManager:show(presets_list)  
+    end  
+end   
+userpatch.registerPatchPluginFunc("profiles", showPageHeaderPresetSelector)
+
 --------------------------------------------------------------------------
 -- render header
 --------------------------------------------------------------------------
@@ -3331,6 +5271,9 @@ ReaderView.paintTo = function(self, bb, x, y)
 	end
 
 	local book_settings, book_id = ensureBookSettings(reader_for_id)
+	current_book_settings_ref = book_settings
+	current_book_id_ref = book_id
+	-- logger.warn("Renderer:", tostring(book_settings))
 	if not book_settings or not book_id then
 		--logger.err("paintTo: failed to get book settings or book ID")
 		return
@@ -3355,73 +5298,85 @@ ReaderView.paintTo = function(self, bb, x, y)
             book_author =  T(_("%1"), util.splitToArray(book_author, "\n")[1])
         end
     end
-    -- book chapter
-    local book_chapter = ""
-    local pages_chapter = 0
-    local pages_left = 0
-    local pages_done = 0
+	-- book chapter
+	local pages_chapter = 0
+	local pages_left = 0
+	local pages_done = 0
 	max_toc_depth = self.ui.toc:getMaxDepth() or 1
-	local selected_toc_level = book_settings.chapter_toc_depth or max_toc_depth or 0
-    if self.ui.toc then
-        pages_chapter = self.ui.toc:getChapterPageCount(pageno) or pages
-        pages_left = self.ui.toc:getChapterPagesLeft(pageno) or self.ui.document:getTotalPagesLeft(pageno)
-        pages_done = self.ui.toc:getChapterPagesDone(pageno) or 0
-		if max_toc_depth == 1 or selected_toc_level == 0  then 
-			book_chapter = self.ui.toc:getTocTitleByPage(pageno) or ""
-		else
-			local ch
-			local ch_list = self.ui.toc:getFullTocTitleByPage(pageno) 	--table with ch titles from all toc 
-																		--levels for curr. pageno
-			for i = selected_toc_level, 1, -1 do
-				if ch_list[i] and ch_list [i] ~= "" then 
-					ch = ch_list[i]
-					break
-				end
-			end
-			book_chapter = ch or self.ui.toc:getTocTitleByPage(pageno) or ""
-		end
-    end
-	
-    local header_font_face = book_settings.font_face or DEFAULT_HEADER_FACE
-	local page_font_face = book_settings.page_number_font_face or DEFAULT_PAGE_NUMBER_FONT_FACE
 
-    local header_font_size = book_settings.font_size or CRE_HEADER_DEFAULT_SIZE
-    local top_header_margin = book_settings.top_header_margin or DEFAULT_TOP_HEADER_MARGIN
-	local bottom_header_margin = book_settings.bottom_header_margin or DEFAULT_BOTTOM_HEADER_MARGIN
+	local right_header_choice =
+		book_settings.chapter_header_source
+		or DEFAULTS.chapter_header_source
+
+	local resolved_book_chapter = ""
+
+	if right_header_choice == "chapter" then
+		resolved_book_chapter =
+			self.ui.toc:getTocTitleByPage(pageno) or ""
+
+	elseif right_header_choice == "title" then
+		resolved_book_chapter = book_title or ""
+
+	elseif right_header_choice == "author" then
+		resolved_book_chapter = book_author or ""
+
+	elseif right_header_choice:match("^toc:") then
+		local depth =
+			tonumber(right_header_choice:match(":(%d+)"))
+			or 1
+
+		if self.ui.toc then
+			local ch_list =
+				self.ui.toc:getFullTocTitleByPage(pageno) or {}
+
+			resolved_book_chapter =
+				ch_list[depth] or ""
+		end
+	end
+
+	local book_chapter = resolved_book_chapter
+	
+    local header_font_face = book_settings.font_face or DEFAULTS.font_face
+	local page_font_face = book_settings.page_number_font_face or DEFAULTS.page_number_font_face
+
+    local header_font_size = book_settings.font_size or DEFAULTS.font_size
+	local page_font_size = book_settings.page_font_size or DEFAULTS.page_font_size
+    local top_header_margin = book_settings.top_header_margin or DEFAULTS.top_header_margin
+	local bottom_header_margin = book_settings.bottom_header_margin or DEFAULTS.bottom_header_margin
 	
 	local header_font_color  = Blitbuffer.COLOR_BLACK
-	local key = book_settings.fleuron_color or DEFAULT_FLEURON_COLOR_KEY
+	local key = book_settings.fleuron_color or DEFAULTS.fleuron_color
 	local fleuron_font_color  = COLOR_KEY_TO_VALUE[key] or Blitbuffer.COLOR_BLACK
 	
     local screen_width = Screen:getWidth()
 	local screen_height = Screen:getHeight()
 	
 	-- Divider
-	local divider_glyph = book_settings.divider_glyph or headerDB:readSetting("default_divider_glyph") or DEFAULT_DIVIDER_GLYPH
-	local divider_font_face = book_settings.divider_font_face or headerDB:readSetting("default_divider_font_face") or DEFAULT_DIVIDER_FONT_FACE
-	local divider_size = book_settings.divider_size or headerDB:readSetting("default_divider_size") or DEFAULT_DIVIDER_SIZE
-	local divider_margin = book_settings.divider_margin or headerDB:readSetting("default_divider_margin")or DEFAULT_DIVIDER_MARGIN
-	local divider_gap = book_settings.divider_padding or headerDB:readSetting("default_divider_padding")or DEFAULT_DIVIDER_PADDING
+	local divider_glyph = book_settings.divider_glyph or headerDB:readSetting("default_divider_glyph") or DEFAULTS.divider_glyph
+	local divider_font_face = book_settings.divider_font_face or headerDB:readSetting("default_divider_font_face") or DEFAULTS.divider_font_face
+	local divider_size = book_settings.divider_size or headerDB:readSetting("default_divider_size") or DEFAULTS.divider_size
+	local divider_margin = book_settings.divider_margin or headerDB:readSetting("default_divider_margin")or DEFAULTS.divider_margin
+	local divider_gap = book_settings.divider_padding or headerDB:readSetting("default_divider_padding")or DEFAULTS.divider_padding
 
 	--flourish
-	local lflo = book_settings.fleuron_left or headerDB:readSetting("default_fleuron_left") or DEFAULT_FLEURON_LEFT
-	local rflo = book_settings.fleuron_right or headerDB:readSetting("default_fleuron_right") or DEFAULT_FLEURON_RIGHT
-	local mflo = book_settings.fleuron_middle or headerDB:readSetting("default_fleuron_middle") or DEFAULT_FLEURON_MIDDLE
-	local flo_gap = book_settings.fleuron_margin or headerDB:readSetting("default_fleuron_margin") or DEFAULT_FLEURON_MARGIN
-	local flo_size = book_settings.fleuron_size or headerDB:readSetting("default_fleuron_size") or DEFAULT_FLEURON_SIZE
-	local flo_height = book_settings.fleuron_height or headerDB:readSetting("default_fleuron_height") or DEFAULT_FLEURON_HEIGHT
-	local flo_face_name = book_settings.fleuron_font_face or headerDB:readSetting("default_fleuron_font_face") or DEFAULT_FLEURON_FONT_FACE
+	local lflo = book_settings.fleuron_left or headerDB:readSetting("default_fleuron_left") or DEFAULTS.fleuron_left
+	local rflo = book_settings.fleuron_right or headerDB:readSetting("default_fleuron_right") or DEFAULTS.fleuron_right
+	local mflo = book_settings.fleuron_middle or headerDB:readSetting("default_fleuron_middle") or DEFAULTS.fleuron_middle
+	local flo_gap = book_settings.fleuron_margin or headerDB:readSetting("default_fleuron_margin") or DEFAULTS.fleuron_margin
+	local flo_size = book_settings.fleuron_size or headerDB:readSetting("default_fleuron_size") or DEFAULTS.fleuron_size
+	local flo_height = book_settings.fleuron_height or headerDB:readSetting("default_fleuron_height") or DEFAULTS.fleuron_height
+	local flo_face_name = book_settings.fleuron_font_face or headerDB:readSetting("default_fleuron_font_face") or DEFAULTS.fleuron_font_face
 	
 	--corner
-	local corner_font_face = book_settings.corner_font_face or headerDB:readSetting("default_corner_font_face") or DEFAULT_CORNER_FONT_FACE
-	local corner_font_size = book_settings.corner_size or headerDB:readSetting("default_corner_size") or DEFAULT_CORNER_SIZE
-	local corner_margin_x = book_settings.corner_margin_x or headerDB:readSetting("default_corner_margin_x") or DEFAULT_CORNER_MARGIN_X
-	local corner_margin_y = book_settings.corner_margin_y or headerDB:readSetting("default_corner_margin_y") or DEFAULT_CORNER_MARGIN_Y
+	local corner_font_face = book_settings.corner_font_face or headerDB:readSetting("default_corner_font_face") or DEFAULTS.corner_font_face
+	local corner_font_size = book_settings.corner_size or headerDB:readSetting("default_corner_size") or DEFAULTS.corner_size
+	local corner_margin_x = book_settings.corner_margin_x or headerDB:readSetting("default_corner_margin_x") or DEFAULTS.corner_margin_x
+	local corner_margin_y = book_settings.corner_margin_y or headerDB:readSetting("default_corner_margin_y") or DEFAULTS.corner_margin_y
 				
-	local CORNER_TL = book_settings.corner_tl or headerDB:readSetting("default_corner_tl") or DEFAULT_CORNER_TL
-	local CORNER_TR = book_settings.corner_tr or headerDB:readSetting("default_corner_tr") or DEFAULT_CORNER_TR
-	local CORNER_BL = book_settings.corner_bl or headerDB:readSetting("default_corner_bl") or DEFAULT_CORNER_BL
-	local CORNER_BR = book_settings.corner_br or headerDB:readSetting("default_corner_br") or DEFAULT_CORNER_BR
+	local CORNER_TL = book_settings.corner_tl or headerDB:readSetting("default_corner_tl") or DEFAULTS.corner_tl
+	local CORNER_TR = book_settings.corner_tr or headerDB:readSetting("default_corner_tr") or DEFAULTS.corner_tr
+	local CORNER_BL = book_settings.corner_bl or headerDB:readSetting("default_corner_bl") or DEFAULTS.corner_bl
+	local CORNER_BR = book_settings.corner_br or headerDB:readSetting("default_corner_br") or DEFAULTS.corner_br
 	
     -- Per-book show/hide flags
     local hide_title = book_settings.hide_title
@@ -3502,23 +5457,31 @@ ReaderView.paintTo = function(self, bb, x, y)
 		end
 	end
 	
-	if book_settings.hide_chapter_word == true then
-		local rest = centered_header:match(
-			"^[Cc][Hh][Aa][Pp][Tt][Ee][Rr]%s+[%dIVXLCDMivxlcdm]+[%s%p]+(.+)"
-		)
-		if rest then centered_header = rest
-		else
-			local rest2 = centered_header:match(
-				"^[%dIVXLCDMivxlcdm]+[%s%p]+(.+)"
-			)
-			if rest2 then centered_header = rest2
-			end
-		end
+	-- Remove chapter prefix  
+	if book_settings.hide_chapter_word == true then  
+		local rest = centered_header:match(  
+			"^[Cc][Hh][Aa][Pp][Tt][Ee][Rr]%s+[%dIVXLCDMivxlcdm]+[%s%p]+(.+)"  
+		)  
+		if rest then centered_header = rest  
+		else  
+			local rest2 = centered_header:match(  
+				"^[%dIVXLCDMivxlcdm%.]+[%s%p]+(.+)"  
+			)  
+			if rest2 then centered_header = rest2  
+			else
+				local rest3 = centered_header:match(  
+					"^[A-Za-z]%.[%s%p]+(.+)"  
+				)  
+				if rest3 then centered_header = rest3  
+				end  
+			end  
+		end  
 	end
+	
 	local book_title      = book_title
 	local book_chapter    = book_chapter
 
-	-- apply case transforms HERE
+	-- Font case style
 	local header_style = book_settings.header_style
 	if header_style == 1 then
 		centered_header = string.upper(centered_header)
@@ -3528,7 +5491,7 @@ ReaderView.paintTo = function(self, bb, x, y)
 		centered_header = titlecase(centered_header)
 	end
 	
-	local letter_spacing = tonumber(book_settings.letter_spacing) or DEFAULT_LETTER_SPACING
+	local letter_spacing = tonumber(book_settings.letter_spacing) or DEFAULTS.letter_spacing
 
 	local header_for_fitting = centered_header
 	local spaced_book_title = book_title
@@ -3583,7 +5546,7 @@ end
 	
 	local fitted_centered = getFittedText(header_for_fitting, avail_width)
 	local left_fitted  = getFittedText(book_title, col_width)
-	local right_fitted = getFittedText(book_chapter, col_width)
+	local right_fitted = getFittedText(spaced_book_chapter, safe_width)
 
     -- Decide what to show for the page indicator (string). Prefer reference labels when enabled.
     local display_page_text = nil
@@ -3659,7 +5622,7 @@ end
 
 		local page_text = TextWidget:new{
 				text    = display_page_text,
-				face    = Font:getFace(page_font_face, header_font_size),
+				face    = Font:getFace(page_font_face, page_font_size),
 				fgcolor = header_font_color,
 				padding = 0,
         }
@@ -3685,7 +5648,7 @@ end
 			}
 			local pg = TextWidget:new{
 				text = tostring(display_page_text),
-				face = Font:getFace(page_font_face, header_font_size),
+				face = Font:getFace(page_font_face, page_font_size),
 				fgcolor = header_font_color,
 				padding = 0,
 			}
@@ -3805,7 +5768,7 @@ end
 			if not hide_page then
 				local left_page = TextWidget:new{
 					text = display_page_text,
-					face = Font:getFace(page_font_face, header_font_size),
+					face = Font:getFace(page_font_face, page_font_size),
 					fgcolor = header_font_color,
 				}
 				local pageleft_y = top_margin - left_page:getSize().h - top_header_margin
@@ -3819,13 +5782,13 @@ end
 				if not hide_page then
 					local tmp_page = TextWidget:new{
 						text = tostring(display_page_text),
-						face = Font:getFace(page_font_face, header_font_size),
+						face = Font:getFace(page_font_face, page_font_size),
 					}
 					local left_page_w = tmp_page:getSize().w
 					visual_center_offset = -left_page_w * balance_factor
 					tmp_page:free()
 					
-					local gap = math.max(Screen:scaleBySize(16), header_font_size * 0.3)
+					local gap = math.max(Screen:scaleBySize(16), page_font_size * 0.3)
 					left_safe_left = left_safe_left + left_page_w + gap
 				end
 				local safe_width = math.max(left_safe_right - left_safe_left, 0)
@@ -3860,7 +5823,7 @@ end
 			if not hide_page then
 				local right_page = TextWidget:new{
 					text = next_page_label,
-					face = Font:getFace(page_font_face, header_font_size),
+					face = Font:getFace(page_font_face, page_font_size),
 					fgcolor = header_font_color,
 				}
 				local page_w = right_page:getSize().w
@@ -3875,7 +5838,7 @@ end
 				if not hide_page then
 					local tmp_page = TextWidget:new{
 					text = next_page_label,
-					face = Font:getFace(page_font_face, header_font_size),
+					face = Font:getFace(page_font_face, page_font_size),
 				}
 				local right_page_w = tmp_page:getSize().w
 				visual_center_offset = right_page_w * balance_factor
@@ -3905,7 +5868,7 @@ end
 	elseif not cover_page then
 				local page_text = TextWidget:new{
 					text    = display_page_text,
-					face    = Font:getFace(page_font_face, header_font_size),
+					face    = Font:getFace(page_font_face, page_font_size),
 					fgcolor = header_font_color,
 				}
 				local page_w = page_text:getSize().w
@@ -3917,7 +5880,7 @@ end
 				local left_fl_offs = (left_fl_w > 0 and left_fl_w + fleuron_gap or 0)
 				local right_fl_offs = (right_fl_w > 0 and right_fl_w + fleuron_gap or 0)
 
-				local gap = math.max(Screen:scaleBySize(16), header_font_size * 0.3)
+				local gap = math.max(Screen:scaleBySize(16), page_font_size * 0.3)
 				
 				local safe_left  = left_margin
 				local safe_right = screen_width - right_margin
@@ -4094,7 +6057,6 @@ end
 					if CORNER_BR ~= "" then
 						drawCornerGlyph( bb, CORNER_BR, corner_face, right_x - br_w, bottom_y - br_h, header_font_color )
 					end
-
 	end
 end
 
