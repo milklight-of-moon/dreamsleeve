@@ -1043,33 +1043,37 @@ local button_table = ButtonTable:new{
         radius      = Size.radius.window,  
         height      = buttons_height,  
         show_parent = self,  
-        callback = function()  
-            local radio_buttons = {}  
-            for _, opt in ipairs(opts) do  
-                table.insert(radio_buttons, {{  
-                    text     = opt.text,  
-                    provider = opt.value,  
-                    checked  = (opt.value == field.value),  
-                }})  
-            end  
-  
-            showImmediateRadioPopup{  
-                title_text    = field.label,  
-                radio_buttons = radio_buttons,  
-                close_text    = ("Close"),  
-                keep_shown_on_apply = true, 
-				width_factor  = 0.7,          -- wider popup -> more room per row  
-				button_single_line = false,   -- allow wrapping instead of truncating
-				face = Font:getFace("cfont", 20),
-                callback      = function(selected_value)  
-                    field.value = selected_value  
-                    if field.callback then  
-                        field.callback(field.value, self)  
-                    end  
-                    self:update()  
-                end,  
-            }  
-        end,  
+		callback = function()  
+			local function build_radio_buttons()  
+				local radio_buttons = {}  
+				for _, opt in ipairs(opts) do  
+					table.insert(radio_buttons, {{  
+						text     = opt.text,  
+						provider = opt.value,  
+						checked  = opt.value == field.value,  
+					}})  
+				end  
+				return radio_buttons  
+			end  
+		  
+			showImmediateRadioPopup{  
+				title_text            = field.label,  
+				radio_buttons         = build_radio_buttons(),  
+				rebuild_radio_buttons = build_radio_buttons,  
+				close_text            = ("Close"),  
+				keep_shown_on_apply   = true,  
+				width_factor          = 0.7,  
+				button_single_line    = false,  
+				face                  = Font:getFace("cfont", 20),  
+				callback = function(selected_value)  
+					field.value = selected_value  
+					if field.callback then  
+						field.callback(field.value, self)  
+					end  
+					self:update()  
+				end,  
+			}  
+		end,  
     }  
   
     row = HorizontalGroup:new{  
