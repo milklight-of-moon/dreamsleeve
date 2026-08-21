@@ -249,12 +249,17 @@ local DEFAULTS = {
 --------------------------------------------------------------------------
 -- BOOK_SETTINGS helpers: read/save single mapping
 --------------------------------------------------------------------------
+-- Bumped on every write, so paint-path caches can be invalidated without
+-- having to re-read or re-write the settings database.
+local book_settings_generation = 0
+
 local function readAllBookSettings()
     return headerDB:readSetting(BOOK_SETTINGS_KEY) or {}
 end
 
 local function writeAllBookSettings(tbl)
     headerDB:saveSetting(BOOK_SETTINGS_KEY, tbl)
+    book_settings_generation = book_settings_generation + 1
 end
 
 local function getBookSettings(book_id)
@@ -337,12 +342,16 @@ local function ensureBookSettings(reader)
     local book_id = getBookMetaKey(reader)
     if not book_id then return end
 
-    local bs = getBookSettings(book_id)
-    if not bs or next(bs) == nil then
+    local all = readAllBookSettings()
+    if not all[book_id] or next(all[book_id]) == nil then
         onFirstOpening(book_id, reader)
-        bs = getBookSettings(book_id) or {}
-        setBookSettings(book_id, bs)
+        all = readAllBookSettings()
     end
+
+    local entry = all[book_id] or {}
+    -- old flat tables have no meta/settings wrapper: normalize them once
+    local needs_write = entry.settings == nil or entry.meta == nil
+    local bs = entry.settings or entry
 
     local font_keys = {
         "font_face",
@@ -367,6 +376,7 @@ local function ensureBookSettings(reader)
 
                 logger.warn("ensureBookSettings: missing font for key", key, "face:", face, "→ replacing with default")
                 bs[key] = DEFAULT_HEADER_FACE
+                needs_write = true
             end
         end
     end
@@ -383,7 +393,9 @@ local function ensureBookSettings(reader)
         })
     end
 
-    setBookSettings(book_id, bs)
+    if needs_write then
+        setBookSettings(book_id, bs, entry.meta == nil and reader or nil)
+    end
     return bs, book_id
 end
 
@@ -573,6 +585,8 @@ local HEADER_STYLE_NAMES = {
 
 local current_book_id_ref = nil
 local current_book_settings_ref = nil
+-- deepest TOC level of the open book, refreshed by the renderer
+local max_toc_depth = 1
    
 local popup_width_factor = 0.7
 
@@ -5256,6 +5270,255 @@ end
 userpatch.registerPatchPluginFunc("profiles", showPageHeaderPresetSelector)
 
 --------------------------------------------------------------------------
+-- paint path caches
+--------------------------------------------------------------------------
+local FIT_CACHE_LIMIT = 128
+
+local function invalidatePageHeaderCache(view)
+    view._page_header_settings = nil
+    view._page_header_book_id = nil
+    view._page_header_settings_gen = nil
+    view._page_header_page = nil
+    view._page_header_fit_cache = nil
+    view._page_header_fit_cache_n = 0
+end
+
+-- Resolve the settings of the open book once and reuse them until the book or
+-- the settings database changes. ensureBookSettings() reads and may rewrite the
+-- database, so it must not run on every paint.
+local function getPageHeaderSettings(view, reader)
+    local book_id = getBookMetaKey(reader)
+    if not book_id then return nil, nil end
+
+    if view._page_header_book_id == book_id
+        and view._page_header_settings
+        and view._page_header_settings_gen == book_settings_generation then
+        return view._page_header_settings, book_id
+    end
+
+    invalidatePageHeaderCache(view)
+
+    local book_settings, resolved_id = ensureBookSettings(reader)
+    if not book_settings or not resolved_id then return nil, nil end
+
+    view._page_header_settings = book_settings
+    view._page_header_book_id = resolved_id
+    -- ensureBookSettings() may have written a migration/font fixup
+    view._page_header_settings_gen = book_settings_generation
+    return book_settings, resolved_id
+end
+
+-- Fitting text to a width needs a throwaway TextWidget, so memoize the result
+-- per face, width and text.
+local function getFittedText(view, text, max_width_px, face, face_key)
+    if not text or text == "" then
+        return ""
+    end
+
+    local cache = view._page_header_fit_cache
+    if not cache or (view._page_header_fit_cache_n or 0) > FIT_CACHE_LIMIT then
+        cache = {}
+        view._page_header_fit_cache = cache
+        view._page_header_fit_cache_n = 0
+    end
+
+    local key = (face_key or "") .. "\0" .. tostring(max_width_px) .. "\0" .. text
+    local hit = cache[key]
+    if hit then return hit end
+
+    local clean_text = text:gsub(" ", "\u{00A0}")
+    local text_widget = TextWidget:new{
+        text      = clean_text,
+        max_width = max_width_px,
+        face      = face,
+        padding   = 0,
+    }
+
+    local fitted_text, add_ellipsis = text_widget:getFittedText()
+    text_widget:free()
+    if add_ellipsis then
+        fitted_text = fitted_text .. "…"
+    end
+
+    fitted_text = BD.auto(fitted_text)
+    cache[key] = fitted_text
+    view._page_header_fit_cache_n = (view._page_header_fit_cache_n or 0) + 1
+    return fitted_text
+end
+
+-- Everything that only changes when the page changes: TOC lookups, chapter and
+-- title resolution, page label and the cover/chapter-start flags.
+local function computePageContext(view, book_settings, pageno)
+    local ui = view.ui
+    local toc = ui and ui.toc
+    local ctx = { page = pageno }
+
+    -- metadata or TOC not available yet: the result must not be cached
+    ctx.incomplete = not (ui and ui.doc_props and toc)
+
+    local book_title, book_author = "", ""
+    if ui and ui.doc_props then
+        book_title = ui.doc_props.display_title or ""
+        book_author = ui.doc_props.authors or ""
+        if book_author:find("\n") then -- Show first author if multiple authors
+            book_author = T(_("%1"), util.splitToArray(book_author, "\n")[1])
+        end
+    end
+    ctx.book_title = book_title
+    ctx.book_author = book_author
+    ctx.max_toc_depth = (toc and toc:getMaxDepth()) or 1
+
+    -- chapter side of the header
+    local right_header_choice = book_settings.chapter_header_source or DEFAULTS.chapter_header_source
+    local book_chapter = ""
+    if right_header_choice == "chapter" then
+        book_chapter = (toc and toc:getTocTitleByPage(pageno)) or ""
+    elseif right_header_choice == "title" then
+        book_chapter = book_title
+    elseif right_header_choice == "author" then
+        book_chapter = book_author
+    elseif right_header_choice:match("^toc:") then
+        local depth = tonumber(right_header_choice:match(":(%d+)")) or 1
+        if toc then
+            book_chapter = (toc:getFullTocTitleByPage(pageno) or {})[depth] or ""
+        end
+    end
+    ctx.book_chapter = book_chapter
+
+    -- title side of the header
+    local header_choice = book_settings.book_header_source or "title"
+    local resolved_book_title = book_title
+    if header_choice == "author" then
+        resolved_book_title = book_author
+    elseif header_choice:match("^toc:") then
+        local depth = tonumber(header_choice:match(":(%d+)")) or 1
+        if toc then
+            resolved_book_title = (toc:getFullTocTitleByPage(pageno) or {})[depth] or ""
+        end
+    end
+    ctx.resolved_book_title = resolved_book_title
+
+    -- Determine if first page of chapter
+    local first_page_of_chapter = false
+    if toc then
+        first_page_of_chapter = toc:isChapterStart(pageno) and true or false
+    end
+
+    local cover_page = false
+    if book_settings.childchapter_page and toc then
+        local index = toc:getTocIndexByPage(pageno)
+        local item = index and toc.toc and toc.toc[index]
+
+        if item and item.page == pageno then
+            local depth = item.depth
+
+            -- Look ahead to see if this node has children
+            local next_item = toc.toc[index + 1]
+            local has_children = next_item and next_item.depth > depth
+
+            if depth == 1 then
+                if has_children then
+                    -- Top structural node with children → cover page
+                    cover_page = true
+                    first_page_of_chapter = false
+                else
+                    -- Top structural node without children → treat as first page of chapter
+                    first_page_of_chapter = true
+                end
+            else
+                -- Any child node → not a first page of chapter
+                cover_page = false
+                first_page_of_chapter = false
+            end
+        end
+    end
+
+    -- The centered header is hidden on chapter starts as resolved up to here,
+    -- before the cover page rules below can promote further pages.
+    ctx.chapter_start = first_page_of_chapter
+
+    -- Decide what to show for the page indicator (string).
+    -- Prefer reference labels when enabled.
+    local display_page_text
+    local use_ref
+    if ui and ui.doc_settings and ui.doc_settings.readSetting then
+        use_ref = ui.doc_settings:readSetting("pagemap_use_page_labels")
+    end
+    if use_ref == nil then
+        use_ref = headerDB:isTrue("pagemap_use_page_labels")
+    end
+
+    if use_ref and ui and ui.document and ui.document.getPageMapCurrentPageLabel then
+        local label = ui.document:getPageMapCurrentPageLabel()
+        if type(label) == "string" and label ~= "" then
+            display_page_text = label
+        elseif type(label) == "table" and label[1] and label[1] ~= "" then
+            display_page_text = label[1]
+        end
+    end
+
+    display_page_text = display_page_text or tostring(pageno)
+    ctx.display_page_text = display_page_text
+
+    -- Absolute first pages (numeric) or reference page "i", "ii", etc.
+    if pageno == 1 or pageno == 2 then
+        cover_page = true
+    end
+
+    local ref = tostring(display_page_text):lower()
+    if ref == "1" or ref == "2" or ref == "i" or ref == "ii" then
+        cover_page = true
+    end
+
+    if book_settings.titlepage_to_cover and toc then
+        local index = toc:getTocIndexByPage(pageno)
+        local item = index and toc.toc and toc.toc[index]
+
+        -- ensure this page is EXACT start of that toc entry
+        if item and item.page == pageno then
+            local next_item = toc.toc[index + 1]
+            if next_item and next_item.depth > item.depth then
+                -- Structural node (Part / Book)
+                cover_page = true
+            else
+                -- Leaf node (real chapter, even if level 1)
+                first_page_of_chapter = true
+            end
+        end
+    end
+
+    ctx.first_page_of_chapter = first_page_of_chapter
+    ctx.cover_page = cover_page
+
+    return ctx
+end
+
+local function getPageContext(view, book_settings, pageno)
+    local ctx = view._page_header_page
+    if ctx and ctx.page == pageno then
+        return ctx
+    end
+
+    ctx = computePageContext(view, book_settings, pageno)
+    if not ctx.incomplete then
+        view._page_header_page = ctx
+    end
+    return ctx
+end
+
+local _ReaderView_onPageUpdate_orig = ReaderView.onPageUpdate
+ReaderView.onPageUpdate = function(self, new_page_no)
+    self._page_header_page = nil
+    return _ReaderView_onPageUpdate_orig(self, new_page_no)
+end
+
+local _ReaderView_onPosUpdate_orig = ReaderView.onPosUpdate
+ReaderView.onPosUpdate = function(self, new_pos, new_page_no)
+    self._page_header_page = nil
+    return _ReaderView_onPosUpdate_orig(self, new_pos, new_page_no)
+end
+
+--------------------------------------------------------------------------
 -- render header
 --------------------------------------------------------------------------
 local _ReaderView_paintTo_orig = ReaderView.paintTo
@@ -5266,6 +5529,12 @@ ReaderView.paintTo = function(self, bb, x, y)
         --logger.err("paintTo: early return (render_mode set)")
         return
     end
+
+	-- Off-screen targets (page browser thumbnails, screensaver, …) get the
+	-- plain page: the header pipeline only makes sense on the screen buffer.
+	if bb ~= Screen.bb then
+		return
+	end
 		--logger.warn("paintTo called", "self:", tostring(self), "ui:", tostring(self.ui))
 	
 	local reader_for_id = (self.ui and self.ui.reader) or self
@@ -5274,7 +5543,7 @@ ReaderView.paintTo = function(self, bb, x, y)
 		return
 	end
 
-	local book_settings, book_id = ensureBookSettings(reader_for_id)
+	local book_settings, book_id = getPageHeaderSettings(self, reader_for_id)
 	current_book_settings_ref = book_settings
 	current_book_id_ref = book_id
 	-- logger.warn("Renderer:", tostring(book_settings))
@@ -5287,59 +5556,12 @@ ReaderView.paintTo = function(self, bb, x, y)
 	--logger.warn("paintTo: book_settings keys:", next(book_settings) ~= nil)
 	
     local pageno = self.state.page or 1
-    local pages  = self.ui.doc_settings.data.doc_pages or 1
-	local book_pageturn = pageno
-	
-	-- book title
-	local book_title = ""
-    local book_author = ""
-	local book_language = ""
-    if self.ui.doc_props then
-        book_title = self.ui.doc_props.display_title or ""
-        book_author = self.ui.doc_props.authors or ""
-		book_language = self.ui.doc_props.language or ""
-        if book_author:find("\n") then -- Show first author if multiple authors
-            book_author =  T(_("%1"), util.splitToArray(book_author, "\n")[1])
-        end
-    end
-	-- book chapter
-	local pages_chapter = 0
-	local pages_left = 0
-	local pages_done = 0
-	max_toc_depth = self.ui.toc:getMaxDepth() or 1
+	local page_ctx = getPageContext(self, book_settings, pageno)
 
-	local right_header_choice =
-		book_settings.chapter_header_source
-		or DEFAULTS.chapter_header_source
+	local book_title   = page_ctx.book_title
+	local book_chapter = page_ctx.book_chapter
+	max_toc_depth = page_ctx.max_toc_depth
 
-	local resolved_book_chapter = ""
-
-	if right_header_choice == "chapter" then
-		resolved_book_chapter =
-			self.ui.toc:getTocTitleByPage(pageno) or ""
-
-	elseif right_header_choice == "title" then
-		resolved_book_chapter = book_title or ""
-
-	elseif right_header_choice == "author" then
-		resolved_book_chapter = book_author or ""
-
-	elseif right_header_choice:match("^toc:") then
-		local depth =
-			tonumber(right_header_choice:match(":(%d+)"))
-			or 1
-
-		if self.ui.toc then
-			local ch_list =
-				self.ui.toc:getFullTocTitleByPage(pageno) or {}
-
-			resolved_book_chapter =
-				ch_list[depth] or ""
-		end
-	end
-
-	local book_chapter = resolved_book_chapter
-	
     local header_font_face = book_settings.font_face or DEFAULTS.font_face
 	local page_font_face = book_settings.page_number_font_face or DEFAULTS.page_number_font_face
 
@@ -5389,66 +5611,16 @@ ReaderView.paintTo = function(self, bb, x, y)
     local alternate_page_align = book_settings.alternate_page_align
 	local two_column_mode = book_settings.two_column_mode
 
-    -- Determine if first page of chapter
-    local first_page_of_chapter = false
-   	if self.ui.toc then 
-        first_page_of_chapter = (self.ui.toc:isChapterStart(book_pageturn))
-    end
-	
-	local cover_page = false
-	if book_settings.childchapter_page then
-		if self.ui and self.ui.toc then
-			local toc = self.ui.toc
-			local index = toc:getTocIndexByPage(pageno)
-
-			if index and toc.toc and toc.toc[index] then
-				local item = toc.toc[index]
-
-				if item.page == pageno then
-					local depth = item.depth
-
-					-- Look ahead to see if this node has children
-					local next_item = toc.toc[index + 1]
-					local has_children = next_item and next_item.depth > depth
-
-					if depth == 1 then
-						if has_children then
-							-- Top structural node with children → cover page
-							cover_page = true
-							first_page_of_chapter = false
-						else
-							-- Top structural node without children → treat as first page of chapter
-							--cover_page = false
-							first_page_of_chapter = true
-						end
-					else
-						-- Any child node → not a first page of chapter
-						cover_page = false
-						first_page_of_chapter = false
-					end
-				end
-			end
-		end
-	end
-	
-	local header_choice = book_settings.book_header_source or "title"
-	local resolved_book_title = book_title
-
-	if header_choice == "author" then
-		resolved_book_title = book_author or ""
-
-	elseif header_choice:match("^toc:") then
-		local depth = tonumber(header_choice:match(":(%d+)")) or 1
-		if self.ui.toc then
-			local ch_list = self.ui.toc:getFullTocTitleByPage(pageno) or {}
-			resolved_book_title = ch_list[depth] or ""
-		end
-	end
+	-- TOC derived page state (resolved once per page, see computePageContext)
+	local first_page_of_chapter = page_ctx.first_page_of_chapter
+	local cover_page = page_ctx.cover_page
+	local display_page_text = page_ctx.display_page_text
+	local resolved_book_title = page_ctx.resolved_book_title
 
 	-- Decide what to show for the header text
 	local centered_header = ""
 
-	if not hide_title and not first_page_of_chapter then
+	if not hide_title and not page_ctx.chapter_start then
 
 		if always_chapter then
 			centered_header = book_chapter
@@ -5523,110 +5695,21 @@ ReaderView.paintTo = function(self, bb, x, y)
 
     local avail_width  = screen_width - (left_margin + right_margin)
 
-	local function getFittedText(text, max_width_px)
-    if not text or text == "" then
-        return ""
-    end
+	-- Faces used by this render, resolved once
+	local header_face = Font:getFace(header_font_face, header_font_size)
+	local header_face_key = header_font_face .. "|" .. tostring(header_font_size)
+	local page_face = Font:getFace(page_font_face, page_font_size)
+	local divider_face = Font:getFace(divider_font_face, divider_size)
 
-    local clean_text = text:gsub(" ", "\u{00A0}")
-    local text_widget = TextWidget:new{
-        text      = clean_text,
-        max_width = max_width_px,
-        face      = Font:getFace(header_font_face, header_font_size),
-        padding   = 0,
-    }
-
-    local fitted_text, add_ellipsis = text_widget:getFittedText()
-    text_widget:free()
-    if add_ellipsis then
-        fitted_text = fitted_text .. "…"
-    end
-	return BD.auto(fitted_text)
-end
-
-    local col_width = math.floor(avail_width / 2)
-    local left_start  = left_margin
-    local right_start = left_margin + col_width
-	
-	local fitted_centered = getFittedText(header_for_fitting, avail_width)
-	local left_fitted  = getFittedText(book_title, col_width)
-	local right_fitted = getFittedText(spaced_book_chapter, safe_width)
-
-    -- Decide what to show for the page indicator (string). Prefer reference labels when enabled.
-    local display_page_text = nil
-
-    -- Check per-document setting first
-    local use_ref = nil
-    if self.ui and self.ui.doc_settings and self.ui.doc_settings.readSetting then
-        use_ref = self.ui.doc_settings:readSetting("pagemap_use_page_labels")
-    end
-    if use_ref == nil then
-        use_ref = headerDB:isTrue("pagemap_use_page_labels")
-    end
-
-    if use_ref and self.ui and self.ui.document and self.ui.document.getPageMapCurrentPageLabel then
-        local label = self.ui.document:getPageMapCurrentPageLabel()
-        if type(label) == "string" and label ~= "" then
-            display_page_text = label
-        elseif type(label) == "table" and label[1] and label[1] ~= "" then
-            display_page_text = label[1]
-        end
-    end
-
-    if not display_page_text then
-        display_page_text = tostring(pageno)
-    end
-	
-	-- Absolute first pages (numeric) or reference page "i", "ii", etc.
-	
-	if pageno == 1 or pageno == 2 then
-		cover_page = true
+	local function fitHeaderText(text, max_width_px)
+		return getFittedText(self, text, max_width_px, header_face, header_face_key)
 	end
-	
-	-- Also check reference labels
-	if display_page_text then
-		-- normalize to lowercase string
-		local ref = tostring(display_page_text):lower()
-		if ref == "1" or ref == "2" or ref == "i" or ref == "ii" then
-			cover_page = true
-		end
-	end
-	
-	if book_settings.titlepage_to_cover then
-		if self.ui and self.ui.toc then
-			local toc = self.ui.toc
-			local index = toc:getTocIndexByPage(pageno)
 
-			if index and toc.toc and toc.toc[index] then
-				local item = toc.toc[index]
-
-				-- ensure this page is EXACT start of that toc entry
-				if item.page == pageno then
-
-					local current_depth = item.depth
-					local has_children = false
-
-					-- look ahead to see if next entry is deeper
-					local next_item = toc.toc[index + 1]
-					if next_item and next_item.depth > current_depth then
-						has_children = true
-					end
-
-					if has_children then
-						-- Structural node (Part / Book)
-						cover_page = true
-					else
-						-- Leaf node (real chapter, even if level 1)
-						first_page_of_chapter = true
-					end
-				end
-			end
-		end
-	end
+	local fitted_centered = fitHeaderText(header_for_fitting, avail_width)
 
 		local page_text = TextWidget:new{
 				text    = display_page_text,
-				face    = Font:getFace(page_font_face, page_font_size),
+				face    = page_face,
 				fgcolor = header_font_color,
 				padding = 0,
         }
@@ -5650,12 +5733,8 @@ end
 				fgcolor = fleuron_font_color,
 				padding = 0,
 			}
-			local pg = TextWidget:new{
-				text = tostring(display_page_text),
-				face = Font:getFace(page_font_face, page_font_size),
-				fgcolor = header_font_color,
-				padding = 0,
-			}
+			-- same text, face and colour as page_text: reuse it
+			local pg = page_text
 			local right_fl = TextWidget:new{
 				text = rflo,
 				face = fleuron_face,
@@ -5703,11 +5782,6 @@ end
 			pg:paintTo(bb, pg_x, y)
 			right_fl:paintTo(bb, pg_x + pw + flo_gap, y + v_offset)
 			--middle_fl:paintTo(bb, mf_x, y + v_offset)
-			-- cleanup
-			left_fl:free()
-			pg:free()
-			right_fl:free()
-			middle_fl:free()
 		else
 			-- always top right
 			if not alternate_page_align then
@@ -5755,8 +5829,6 @@ end
 						
 						end
 					end
-
-					page_text:free()
 				end
 	
 	if two_column_mode then
@@ -5772,7 +5844,7 @@ end
 			if not hide_page then
 				local left_page = TextWidget:new{
 					text = display_page_text,
-					face = Font:getFace(page_font_face, page_font_size),
+					face = page_face,
 					fgcolor = header_font_color,
 				}
 				local pageleft_y = top_margin - left_page:getSize().h - top_header_margin
@@ -5784,23 +5856,19 @@ end
 				local left_safe_left = left_start
 				local left_safe_right = left_start + col_width - (column_gap / 2)
 				if not hide_page then
-					local tmp_page = TextWidget:new{
-						text = tostring(display_page_text),
-						face = Font:getFace(page_font_face, page_font_size),
-					}
-					local left_page_w = tmp_page:getSize().w
+					-- same text and face as page_text, so its width applies here too
+					local left_page_w = page_text:getSize().w
 					visual_center_offset = -left_page_w * balance_factor
-					tmp_page:free()
-					
+
 					local gap = math.max(Screen:scaleBySize(16), page_font_size * 0.3)
 					left_safe_left = left_safe_left + left_page_w + gap
 				end
 				local safe_width = math.max(left_safe_right - left_safe_left, 0)
 
-				local left_fitted = getFittedText(spaced_book_title, safe_width)
+				local left_fitted = fitHeaderText(spaced_book_title, safe_width)
 				local left_text = TextWidget:new{
 					text = left_fitted,
-					face = Font:getFace(header_font_face, header_font_size),
+					face = header_face,
 					fgcolor = header_font_color,
 					max_width = safe_width,
 					truncate_with_ellipsis = true,
@@ -5824,14 +5892,15 @@ end
 				next_page_label = tostring(display_page_text)
 			end
 
+			local right_page_w = 0
 			if not hide_page then
 				local right_page = TextWidget:new{
 					text = next_page_label,
-					face = Font:getFace(page_font_face, page_font_size),
+					face = page_face,
 					fgcolor = header_font_color,
 				}
-				local page_w = right_page:getSize().w
-				local page_x = right_start + col_width - page_w
+				right_page_w = right_page:getSize().w
+				local page_x = right_start + col_width - right_page_w
 				local pageright_y = top_margin - right_page:getSize().h - top_header_margin
 				right_page:paintTo(bb, page_x, pageright_y)
 				right_page:free()
@@ -5840,23 +5909,17 @@ end
 				local right_safe_left = right_start + (column_gap / 2)
 				local right_safe_right = right_start + col_width
 				if not hide_page then
-					local tmp_page = TextWidget:new{
-					text = next_page_label,
-					face = Font:getFace(page_font_face, page_font_size),
-				}
-				local right_page_w = tmp_page:getSize().w
-				visual_center_offset = right_page_w * balance_factor
-				tmp_page:free()
-				
-				local gap = math.max(Screen:scaleBySize(16), header_font_size * 0.3)
-				right_safe_right = right_safe_right - right_page_w - gap
+					visual_center_offset = right_page_w * balance_factor
+
+					local gap = math.max(Screen:scaleBySize(16), header_font_size * 0.3)
+					right_safe_right = right_safe_right - right_page_w - gap
 				end
 				local safe_width = math.max(right_safe_right - right_safe_left, 0)
 
-				local right_fitted = getFittedText(spaced_book_chapter, safe_width)
+				local right_fitted = fitHeaderText(spaced_book_chapter, safe_width)
 				local right_text = TextWidget:new{
 					text = right_fitted,
-					face = Font:getFace(header_font_face, header_font_size),
+					face = header_face,
 					fgcolor = header_font_color,
 					max_width = safe_width,
 					truncate_with_ellipsis = true,
@@ -5870,13 +5933,7 @@ end
 			end
 		end
 	elseif not cover_page then
-				local page_text = TextWidget:new{
-					text    = display_page_text,
-					face    = Font:getFace(page_font_face, page_font_size),
-					fgcolor = header_font_color,
-				}
 				local page_w = page_text:getSize().w
-				page_text:free()
 				
 				local fleuron_gap = flo_gap or 0
 				local left_fl_w = left_fl:getSize().w
@@ -5891,7 +5948,7 @@ end
 				
 					local divider = TextWidget:new{
 						text    = divider_glyph,
-						face    = Font:getFace(divider_font_face, divider_size),
+						face    = divider_face,
 						fgcolor = header_font_color,
 						padding = 0,
 					}
@@ -5945,7 +6002,7 @@ end
 				-- header widget
 				local header_text = TextWidget:new{
 					text      = fitted_centered,
-					face      = Font:getFace(header_font_face, header_font_size),
+					face      = header_face,
 					fgcolor   = header_font_color,
 					max_width = safe_width,
 					truncate_with_ellipsis = true,
@@ -6004,9 +6061,9 @@ end
 						div_x = show_book and (left_margin + header_w + div_gap) or (screen_width - right_margin - header_w - div_fl_gap)
 					end
 						divider:paintTo(bb, div_x, div_y)
-						divider:free()
 					end
 
+				divider:free()
 				header_text:free()
 				
 				local corner_face = Font:getFace(corner_font_face, corner_font_size)
@@ -6062,6 +6119,13 @@ end
 						drawCornerGlyph( bb, CORNER_BR, corner_face, right_x - br_w, bottom_y - br_h, header_font_color )
 					end
 	end
+
+	-- Single cleanup path for the widgets built above, whatever render mode ran
+	-- (pg is page_text, so it is freed along with it)
+	page_text:free()
+	left_fl:free()
+	right_fl:free()
+	middle_fl:free()
 end
 
 function ReaderFooter:onFlushSettings()
